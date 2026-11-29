@@ -11,16 +11,6 @@ from ..util.auto_boss import clan_boss_info
 from ..util.text2img import image_draw
 from ..util.tools import daoflag2str
 
-
-async def units2workid(*args):
-    return []
-
-
-try:
-    from ..fendao.timeaxis import units2workid
-except Exception:
-    units2workid = units2workid
-
 run_path = str(FilePath.run_group.value)
 
 
@@ -207,10 +197,4 @@ async def dao_detial(info: RecordDao) -> str:
     if info.unit5:
         msg += f"\n{CHARA_NAME[info.unit5 // 100][0]} 星级:{info.unit5_rarity} RANK:{info.unit5_rank} 等级:{info.unit5_level} 专武:{info.unit5_unique_equip} 造成伤害:{info.unit5_damage}"
 
-    predict_work = await units2workid(
-        [info.unit1, info.unit2, info.unit3, info.unit4, info.unit5],
-        stage_num,
-        info.boss,
-    )
-    msg += "\n可能作业：" + (str(predict_work) if predict_work else "未收录轴")
     return msg

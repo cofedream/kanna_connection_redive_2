@@ -95,7 +95,6 @@ class FilePath(Enum):
     img = resource / "img"
     font = resource / "font"
     run_group = data / "rungroup.json"
-    homework_cache = data / "homework_cache.json"
 
 
 class FontPath(Enum):

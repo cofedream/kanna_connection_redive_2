@@ -14,21 +14,6 @@ class ClientSetting(Enum):
     jjc_max = 33
 
 
-class TimeAxisLimit(Enum):
-    """
-    分刀限制
-    max_calculate：最大计算量
-    max_result：最大获取结果数
-    max_query：一个boss显示几个作业
-    single_limit：一个阶段中一个boss显示几个作业
-    """
-
-    max_calculate = 114514
-    max_result = 3
-    max_query = 8
-    single_limit = 3
-
-
 class JJCSetting(Enum):
     """
     竞技场设置
