@@ -13,16 +13,22 @@ pcrclanbattle/hedao.py，这里只做纯计算，不依赖 hoshino，方便单�
 
 20 秒是击破 BOSS 的固定奖励；上限 90 秒。游戏内返秒取整数，所以这里也按
 110 - floor(90 * 剩余血量 / 后出刀伤害) 输出整数秒。
+
+只给 BOSS 血量时，反推 n 刀收尾满补所需的最低每刀伤害：
+    每刀伤害 x > 30 * BOSS血量 / (30n - 23)
+    x_min = floor(30 * BOSS血量 / (30n - 23)) + 1
 """
 
 import math
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Optional
 
 BATTLE_SECONDS = 90
 CARRY_BONUS_SECONDS = 20
 MAX_CARRY_SECONDS = 90
+FULL_CARRY_MAX_KNIVES = 4
 EPSILON = 1e-9
 
 _AMOUNT_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)([万wW]?)$")
@@ -166,6 +172,21 @@ def calculate_hedao(damage1: float, damage2: float, rest_hp: float) -> HedaoResu
     )
 
 
+def full_carry_damage(boss_hp: float, knives: int) -> int:
+    """n 刀收尾满补时，每刀所需的最低伤害。
+
+    假设 n 刀每刀伤害都是 x，前 n-1 刀垫刀，第 n 刀收尾。满补要求
+    110 - floor(90 * (B - (n-1)x) / x) >= 90，即 x > 30B / (30n - 23)，
+    所以取 floor + 1。
+    """
+    if boss_hp <= 0:
+        raise HedaoError("BOSS 血量要大于 0")
+    if knives < 1:
+        raise HedaoError("刀数至少为 1")
+    threshold = Fraction(30, 30 * knives - 23) * Fraction(str(boss_hp))
+    return threshold.numerator // threshold.denominator + 1
+
+
 def parse_hedao_args(args) -> HedaoResult:
     """按指令顺序解析三个参数：BOSS 血量、刀 1 伤害、刀 2 伤害。"""
     if len(args) != 3:
@@ -248,3 +269,27 @@ def format_hedao_reply(result: HedaoResult) -> str:
     lines.append(_order_text(result.order_2))
     lines.append(_recommend(result))
     return "\n".join(lines)
+
+
+def format_full_carry_table(boss_hp: float) -> str:
+    """只给 BOSS 血量时，列出 1～4 刀满补所需的最低每刀伤害。"""
+    if boss_hp <= 0:
+        raise HedaoError("BOSS 血量要大于 0")
+    lines = [
+        f"boss血量={format_amount(boss_hp)}",
+        "刀数 / 满补所需伤害",
+    ]
+    for knives in range(1, FULL_CARRY_MAX_KNIVES + 1):
+        lines.append(
+            f"{knives}刀 \t {full_carry_damage(boss_hp, knives)}"
+        )
+    return "\n".join(lines)
+
+
+def parse_hedao_command(args) -> str:
+    """合刀指令入口：1 个参数查满补表，3 个参数算两刀合刀。"""
+    if len(args) == 1:
+        return format_full_carry_table(parse_amount(args[0]))
+    if len(args) == 3:
+        return format_hedao_reply(parse_hedao_args(args))
+    raise HedaoError("请输入：合刀 BOSS血量 [刀1伤害 刀2伤害]")

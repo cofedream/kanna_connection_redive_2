@@ -94,6 +94,72 @@ class CalculateTests(unittest.TestCase):
                     hedao.calculate_hedao(*args)
 
 
+class FullCarryTests(unittest.TestCase):
+    def test_table_for_40000(self):
+        self.assertEqual(
+            hedao.format_full_carry_table(40000),
+            "boss血量=4w\n"
+            "刀数 / 满补所需伤害\n"
+            "1刀 \t 171429\n"
+            "2刀 \t 32433\n"
+            "3刀 \t 17911\n"
+            "4刀 \t 12372",
+        )
+
+    def test_readme_example_1500w(self):
+        self.assertEqual(hedao.full_carry_damage(15000000, 1), 64285715)
+        self.assertEqual(hedao.full_carry_damage(15000000, 2), 12162163)
+        self.assertEqual(hedao.full_carry_damage(15000000, 3), 6716418)
+        self.assertEqual(hedao.full_carry_damage(15000000, 4), 4639176)
+
+    def test_threshold_is_strictly_greater(self):
+        # 70000 * 30 / 7 = 300000 正好在阈值上，本身只能拿到 89s。
+        self.assertEqual(hedao.full_carry_damage(70000, 1), 300001)
+        self.assertEqual(hedao.estimate_carry_seconds(70000, 300000), 89)
+        self.assertEqual(hedao.estimate_carry_seconds(70000, 300001), 90)
+
+    def test_required_damage_gives_full_carry(self):
+        for boss_hp in (40000, 15000000, 70000):
+            for knives in range(1, 5):
+                with self.subTest(boss_hp=boss_hp, knives=knives):
+                    damage = hedao.full_carry_damage(boss_hp, knives)
+                    for x, expected in ((damage, 90), (damage - 1, 89)):
+                        remaining = boss_hp - (knives - 1) * x
+                        self.assertEqual(
+                            hedao.estimate_carry_seconds(remaining, x),
+                            expected,
+                        )
+
+    def test_invalid_boss_hp(self):
+        for hp in (0, -1):
+            with self.subTest(hp=hp):
+                with self.assertRaises(hedao.HedaoError):
+                    hedao.format_full_carry_table(hp)
+
+
+class ParseHedaoCommandTests(unittest.TestCase):
+    def test_single_argument_returns_full_carry_table(self):
+        self.assertEqual(
+            hedao.parse_hedao_command(["40000"]),
+            hedao.format_full_carry_table(40000),
+        )
+        self.assertIn("boss血量=4w", hedao.parse_hedao_command(["4w"]))
+
+    def test_three_arguments_return_pair_reply(self):
+        self.assertEqual(
+            hedao.parse_hedao_command(["46700", "36900", "40000"]),
+            hedao.format_hedao_reply(
+                hedao.calculate_hedao(36900, 40000, 46700)
+            ),
+        )
+
+    def test_wrong_argument_count(self):
+        for args in ([], ["1", "2"], ["1", "2", "3", "4"]):
+            with self.subTest(args=args):
+                with self.assertRaises(hedao.HedaoError):
+                    hedao.parse_hedao_command(args)
+
+
 class ParseHedaoArgsTests(unittest.TestCase):
     def test_argument_order_is_boss_first(self):
         result = hedao.parse_hedao_args(["46700", "36900", "40000"])
