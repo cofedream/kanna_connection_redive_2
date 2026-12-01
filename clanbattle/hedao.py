@@ -15,8 +15,8 @@ pcrclanbattle/hedao.py，这里只做纯计算，不依赖 hoshino，方便单�
 110 - floor(90 * 剩余血量 / 后出刀伤害) 输出整数秒。
 
 只给 BOSS 血量时，反推 n 刀收尾满补所需的最低每刀伤害：
-    每刀伤害 x > 30 * BOSS血量 / (30n - 23)
-    x_min = floor(30 * BOSS血量 / (30n - 23)) + 1
+    x = ceil(90 * BOSS血量 / (90n - 69 - 0.00001))
+0.00001 是参考计算器让 ceil 能取到 90 的偏移，与 pcr_calculator_plus 一致。
 """
 
 import math
@@ -30,6 +30,7 @@ CARRY_BONUS_SECONDS = 20
 MAX_CARRY_SECONDS = 90
 FULL_CARRY_MAX_KNIVES = 4
 EPSILON = 1e-9
+DELTA = Fraction(1, 100000)
 
 _AMOUNT_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)([万wW]?)$")
 
@@ -175,16 +176,40 @@ def calculate_hedao(damage1: float, damage2: float, rest_hp: float) -> HedaoResu
 def full_carry_damage(boss_hp: float, knives: int) -> int:
     """n 刀收尾满补时，每刀所需的最低伤害。
 
-    假设 n 刀每刀伤害都是 x，前 n-1 刀垫刀，第 n 刀收尾。满补要求
-    110 - floor(90 * (B - (n-1)x) / x) >= 90，即 x > 30B / (30n - 23)，
-    所以取 floor + 1。
+    假设 n 刀每刀伤害都是 x，前 n-1 刀垫刀，第 n 刀收尾。与参考计算器
+    一致，按 89 + DELTA 求解：
+        89 + δ = 110 - 90 * (B - (n-1)x) / x
+        x = 90B / (90n - 69 - δ)
     """
     if boss_hp <= 0:
         raise HedaoError("BOSS 血量要大于 0")
     if knives < 1:
         raise HedaoError("刀数至少为 1")
-    threshold = Fraction(30, 30 * knives - 23) * Fraction(str(boss_hp))
-    return threshold.numerator // threshold.denominator + 1
+    denominator = Fraction(90 * knives - 69) - DELTA
+    return math.ceil(Fraction(90) * Fraction(str(boss_hp)) / denominator)
+
+
+def full_carry_after_first(boss_hp: float, first_damage: float) -> int:
+    """已知一刀先出时，后出刀满补所需的最低伤害。"""
+    remaining = Fraction(str(boss_hp)) - Fraction(str(first_damage))
+    return math.ceil(Fraction(90) * remaining / (Fraction(21) - DELTA))
+
+
+def full_carry_before_second(boss_hp: float, second_damage: float) -> int:
+    """已知一刀后出时，先出刀满补所需的最低伤害。"""
+    return math.ceil(
+        Fraction(str(boss_hp))
+        - Fraction(str(second_damage)) * (Fraction(21) - DELTA) / 90
+    )
+
+
+def solo_carry_seconds(boss_hp: float, damage: float) -> int:
+    """已知一刀单独击破 BOSS 时能拿到的补偿秒数。"""
+    value = (
+        Fraction(110)
+        - Fraction(90) * Fraction(str(boss_hp)) / Fraction(str(damage))
+    )
+    return min(MAX_CARRY_SECONDS, math.ceil(value))
 
 
 def parse_hedao_args(args) -> HedaoResult:
@@ -286,10 +311,49 @@ def format_full_carry_table(boss_hp: float) -> str:
     return "\n".join(lines)
 
 
+def format_full_carry_pair(boss_hp: float, damage: float) -> str:
+    """已知 BOSS 血量和一刀伤害时，算另一刀满补所需伤害。"""
+    if boss_hp <= 0:
+        raise HedaoError("BOSS 血量要大于 0")
+    if damage <= 0:
+        raise HedaoError("对 BOSS 伤害要大于 0")
+
+    lines = [
+        f"boss血量={format_amount(boss_hp)}",
+        f"对boss伤害={format_amount(damage)}",
+    ]
+    if boss_hp > damage:
+        after = full_carry_after_first(boss_hp, damage)
+        before = full_carry_before_second(boss_hp, damage)
+        if after >= boss_hp:
+            lines.append(
+                f"若{format_amount(damage)}先出，后出刀需{after}伤害"
+                f"（高于boss血量）才能满补"
+            )
+        else:
+            lines.append(
+                f"若{format_amount(damage)}先出，后出刀需{after}伤害可满补"
+            )
+        lines.append(
+            f"若{format_amount(damage)}后出，先出刀需{before}伤害可满补"
+        )
+    else:
+        carry = solo_carry_seconds(boss_hp, damage)
+        lines.append(f"补偿{carry}s")
+        if carry < MAX_CARRY_SECONDS:
+            pad = full_carry_before_second(boss_hp, damage)
+            lines.append(f"垫入{pad}伤害可满补")
+    return "\n".join(lines)
+
+
 def parse_hedao_command(args) -> str:
-    """合刀指令入口：1 个参数查满补表，3 个参数算两刀合刀。"""
+    """合刀指令入口：1 参数查满补表，2 参数查另一刀，3 参数算两刀合刀。"""
     if len(args) == 1:
         return format_full_carry_table(parse_amount(args[0]))
+    if len(args) == 2:
+        return format_full_carry_pair(
+            parse_amount(args[0]), parse_amount(args[1])
+        )
     if len(args) == 3:
         return format_hedao_reply(parse_hedao_args(args))
-    raise HedaoError("请输入：合刀 BOSS血量 [刀1伤害 刀2伤害]")
+    raise HedaoError("请输入：合刀 BOSS血量 [刀伤害] [刀1伤害 刀2伤害]")

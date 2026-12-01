@@ -45,6 +45,7 @@ help_text = """
 【昨日战报 + 游戏名称】 栞栞昨日个人出刀情况
 【出刀详情 + 出刀编号】 栞栞你这刀怎么出的（出刀编号可以通过查看个人战报获得）
 【合刀 + BOSS血量】 查1～4刀满补所需伤害，如【合刀 40000】
+【合刀 + BOSS血量 + 刀伤害】 查另一刀满补所需伤害，如【合刀 40955w 27808w】
 【合刀 + BOSS血量 + 刀1伤害 + 刀2伤害】 计算两刀合刀的补偿刀时长，如【合刀 46700 36900 40000】
 【今日出刀】今日出刀情况
 【昨日出刀】昨日出刀情况
@@ -102,8 +103,9 @@ async def clanbattle_help(bot: HoshinoBot, ev: CQEvent):
 HEDAO_HELP = (
     "请输入：\n"
     "合刀 BOSS血量  →  查1～4刀满补所需伤害\n"
+    "合刀 BOSS血量 刀伤害  →  查另一刀满补所需伤害\n"
     "合刀 BOSS血量 刀1伤害 刀2伤害  →  算两刀合刀补偿\n"
-    "如：合刀 40000 / 合刀 46700 36900 40000\n"
+    "如：合刀 40000 / 合刀 40955w 27808w / 合刀 46700 36900 40000\n"
     "伤害与血量请使用同一单位，支持 50、50w、50万 等写法"
 )
 
@@ -111,7 +113,7 @@ HEDAO_HELP = (
 @sv.on_prefix("合刀")
 async def hedao_calc(bot: HoshinoBot, ev: CQEvent):
     args = ev.message.extract_plain_text().strip().split()
-    if len(args) not in (1, 3):
+    if len(args) not in (1, 2, 3):
         await bot.send(ev, HEDAO_HELP)
         return
     try:

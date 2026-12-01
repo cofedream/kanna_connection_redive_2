@@ -106,10 +106,11 @@ class FullCarryTests(unittest.TestCase):
             "4刀 \t 12372",
         )
 
-    def test_readme_example_1500w(self):
-        self.assertEqual(hedao.full_carry_damage(15000000, 1), 64285715)
-        self.assertEqual(hedao.full_carry_damage(15000000, 2), 12162163)
-        self.assertEqual(hedao.full_carry_damage(15000000, 3), 6716418)
+    def test_large_boss_values(self):
+        # 参考计算器用 89 + 0.00001 求解，数值和 README 的旧示例会差几点。
+        self.assertEqual(hedao.full_carry_damage(15000000, 1), 64285745)
+        self.assertEqual(hedao.full_carry_damage(15000000, 2), 12162164)
+        self.assertEqual(hedao.full_carry_damage(15000000, 3), 6716419)
         self.assertEqual(hedao.full_carry_damage(15000000, 4), 4639176)
 
     def test_threshold_is_strictly_greater(self):
@@ -119,22 +120,55 @@ class FullCarryTests(unittest.TestCase):
         self.assertEqual(hedao.estimate_carry_seconds(70000, 300001), 90)
 
     def test_required_damage_gives_full_carry(self):
-        for boss_hp in (40000, 15000000, 70000):
+        for boss_hp in (40000, 15000000, 409550000, 70000):
             for knives in range(1, 5):
                 with self.subTest(boss_hp=boss_hp, knives=knives):
                     damage = hedao.full_carry_damage(boss_hp, knives)
-                    for x, expected in ((damage, 90), (damage - 1, 89)):
-                        remaining = boss_hp - (knives - 1) * x
-                        self.assertEqual(
-                            hedao.estimate_carry_seconds(remaining, x),
-                            expected,
-                        )
+                    remaining = boss_hp - (knives - 1) * damage
+                    self.assertEqual(
+                        hedao.estimate_carry_seconds(remaining, damage), 90
+                    )
 
     def test_invalid_boss_hp(self):
         for hp in (0, -1):
             with self.subTest(hp=hp):
                 with self.assertRaises(hedao.HedaoError):
                     hedao.format_full_carry_table(hp)
+
+
+class PairCarryTests(unittest.TestCase):
+    def test_example_with_remaining_damage(self):
+        reply = hedao.format_full_carry_pair(409550000, 278080000)
+        self.assertEqual(
+            reply,
+            "boss血量=40955w\n"
+            "对boss伤害=27808w\n"
+            "若27808w先出，后出刀需563443126伤害（高于boss血量）才能满补\n"
+            "若27808w后出，先出刀需344664698伤害可满补",
+        )
+
+    def test_damage_can_solo_kill(self):
+        self.assertEqual(
+            hedao.format_full_carry_pair(40000, 50000),
+            "boss血量=4w\n"
+            "对boss伤害=5w\n"
+            "补偿38s\n"
+            "垫入28334伤害可满补",
+        )
+
+    def test_damage_already_full_carry(self):
+        self.assertEqual(
+            hedao.format_full_carry_pair(40000, 200000),
+            "boss血量=4w\n"
+            "对boss伤害=20w\n"
+            "补偿90s",
+        )
+
+    def test_invalid_inputs(self):
+        for boss_hp, damage in ((0, 1), (1, 0), (-1, 1)):
+            with self.subTest(boss_hp=boss_hp, damage=damage):
+                with self.assertRaises(hedao.HedaoError):
+                    hedao.format_full_carry_pair(boss_hp, damage)
 
 
 class ParseHedaoCommandTests(unittest.TestCase):
@@ -145,6 +179,12 @@ class ParseHedaoCommandTests(unittest.TestCase):
         )
         self.assertIn("boss血量=4w", hedao.parse_hedao_command(["4w"]))
 
+    def test_two_arguments_return_pair_reply(self):
+        self.assertEqual(
+            hedao.parse_hedao_command(["40955w", "27808w"]),
+            hedao.format_full_carry_pair(409550000, 278080000),
+        )
+
     def test_three_arguments_return_pair_reply(self):
         self.assertEqual(
             hedao.parse_hedao_command(["46700", "36900", "40000"]),
@@ -154,7 +194,7 @@ class ParseHedaoCommandTests(unittest.TestCase):
         )
 
     def test_wrong_argument_count(self):
-        for args in ([], ["1", "2"], ["1", "2", "3", "4"]):
+        for args in ([], ["1", "2", "3", "4"]):
             with self.subTest(args=args):
                 with self.assertRaises(hedao.HedaoError):
                     hedao.parse_hedao_command(args)
