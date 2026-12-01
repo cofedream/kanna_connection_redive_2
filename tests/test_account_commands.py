@@ -105,29 +105,6 @@ class AccountOrderTests(unittest.TestCase):
         sorted_accounts = account_commands.sort_accounts(accounts)
         self.assertEqual([item.id for item in sorted_accounts], [1, 3, 5])
 
-    def test_pick_preferred_account_by_platform(self):
-        b_old = account(1, platform=0, default=0)
-        b_default = account(2, platform=0, default=1)
-        qu = account(3, platform=1)
-        accounts = [b_old, b_default, qu]
-        self.assertIs(
-            account_commands.pick_preferred_account(accounts, 0), b_default
-        )
-        self.assertIs(account_commands.pick_preferred_account(accounts, 1), qu)
-        self.assertIsNone(account_commands.pick_preferred_account(accounts, 2))
-        self.assertIs(
-            account_commands.pick_preferred_account(accounts, 0, viewer_id=111),
-            b_old,
-        )
-
-    def test_pick_preferred_accounts_dedupes_per_platform(self):
-        b_old = account(1, platform=0, default=0)
-        b_default = account(2, platform=0, default=1)
-        qu = account(3, platform=1)
-        picked = account_commands.pick_preferred_accounts([b_old, b_default, qu])
-        self.assertEqual([item.platform for item in picked], [0, 1])
-        self.assertIs(picked[0], b_default)
-
     def test_group_default_accounts(self):
         first = account(1, platform=0, default=1)
         first.user_id = 1

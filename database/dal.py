@@ -16,7 +16,6 @@ from .models import (
     ArenaSetting,
     ClanBattleKPI,
     ClanBattleMember,
-    CookieCache,
     DataBase,
     GrandDefenceCache,
     NoticeCache,
@@ -25,9 +24,6 @@ from .models import (
     RefreshAccount,
     SLDao,
     SupportUnit,
-    WebAccount,
-    WebNotificationEvent,
-    WebNotificationSetting,
 )
 
 
@@ -74,29 +70,6 @@ class SQALA:
     async def create_all(self):
         async with self.engine.begin() as conn:
             await conn.run_sync(DataBase.metadata.create_all)
-            columns = {
-                row[1]
-                for row in (
-                    await conn.execute(text("PRAGMA table_info(webnotificationsetting)"))
-                ).fetchall()
-            }
-            migrations = {
-                "event_types": (
-                    "ALTER TABLE webnotificationsetting ADD COLUMN event_types "
-                    "VARCHAR NOT NULL DEFAULT '[\"notice\", \"report\", \"monitor\", \"arena\", \"role\"]'"
-                ),
-                "quiet_start": (
-                    "ALTER TABLE webnotificationsetting ADD COLUMN quiet_start "
-                    "VARCHAR NOT NULL DEFAULT ''"
-                ),
-                "quiet_end": (
-                    "ALTER TABLE webnotificationsetting ADD COLUMN quiet_end "
-                    "VARCHAR NOT NULL DEFAULT ''"
-                ),
-            }
-            for column, statement in migrations.items():
-                if column not in columns:
-                    await conn.execute(text(statement))
             await self._migrate_account_defaults(conn)
 
     async def _migrate_account_defaults(self, conn):
@@ -164,15 +137,6 @@ class SQALA:
     async def query_default_account(self, user_id: int) -> Optional[Account]:
         """取当前默认账号；老数据没有标记时退回最早的账号。"""
         return pick_default_account(await self.query_account(user_id))
-
-    async def query_account_for_platform(
-        self, user_id: int, platform: int
-    ) -> Optional[Account]:
-        """按服务器取一个账号，优先该服务器里的默认账号（WebUI 旧接口用）。"""
-        accounts = [
-            item for item in await self.query_account(user_id) if item.platform == platform
-        ]
-        return pick_default_account(accounts)
 
     async def add_account(self, user_id: int, account: dict) -> Optional[Account]:
         """新增或更新账号，返回写入后的账号。
@@ -789,160 +753,6 @@ class SQALA:
                 )
                 return result.scalar_one_or_none() or 0
 
-    # Web
-    async def web_query_user(self, account) -> WebAccount:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(WebAccount).where(WebAccount.account == account)
-                )
-                return result.scalar_one_or_none()
-
-    async def web_add_user(self, account: WebAccount):
-        async with self.async_session() as session:
-            async with session.begin():
-                account.create_time = time.time()
-                if user := await self.web_query_user(account.account):
-                    account.priority = user.priority
-                await session.merge(account)
-
-    async def web_update_password(self, account: str, password: str):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.execute(
-                    update(WebAccount)
-                    .where(WebAccount.account == account)
-                    .values(password=password)
-                )
-
-    async def web_list_users(
-        self, query: Optional[str] = None, limit: int = 200
-    ) -> List[WebAccount]:
-        async with self.async_session() as session:
-            async with session.begin():
-                sql = select(WebAccount).order_by(desc(WebAccount.create_time))
-                if query:
-                    sql = sql.where(WebAccount.account.contains(query))
-                result = await session.execute(sql.limit(limit))
-                return result.scalars().all()
-
-    async def web_update_priority(self, account: str, priority: int):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.execute(
-                    update(WebAccount)
-                    .where(WebAccount.account == account)
-                    .values(priority=priority)
-                )
-
-    async def web_count_cookies(self, user_id: str) -> int:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(func.count(CookieCache.token)).where(
-                        CookieCache.user_id == user_id
-                    )
-                )
-                return result.scalar_one()
-
-    async def web_delete_user(self, account: str):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.execute(
-                    delete(CookieCache).where(CookieCache.user_id == account)
-                )
-                if account.isdigit():
-                    await session.execute(
-                        delete(WebNotificationSetting).where(
-                            WebNotificationSetting.user_id == int(account)
-                        )
-                    )
-                    await session.execute(
-                        delete(WebNotificationEvent).where(
-                            WebNotificationEvent.user_id == int(account)
-                        )
-                    )
-                await session.execute(
-                    delete(WebAccount).where(WebAccount.account == account)
-                )
-
-    async def web_add_cookie(self, token: str, user_id: str):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.merge(CookieCache(token=token, user_id=user_id))
-
-    async def web_delete_cookie(
-        self, token: Optional[str] = None, user_id: Optional[str] = None
-    ):
-        async with self.async_session() as session:
-            async with session.begin():
-                if not token and not user_id:
-                    raise ValueError("需要指定token或者user")
-                sql = delete(CookieCache)
-                if token:
-                    sql = sql.filter(CookieCache.token == token)
-                if user_id:
-                    sql = sql.filter(CookieCache.user_id == user_id)
-                await session.execute(sql)
-
-    async def web_delete_expired_cookies(self, max_age: int):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.execute(
-                    delete(CookieCache).where(
-                        CookieCache.time < int(time.time()) - max_age
-                    )
-                )
-
-    async def web_query_cookie(self, token: str) -> CookieCache:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(CookieCache).where(CookieCache.token == token)
-                )
-                return result.scalar_one_or_none()
-
-    async def web_get_notification_setting(
-        self, user_id: int
-    ) -> Optional[WebNotificationSetting]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(WebNotificationSetting).where(
-                        WebNotificationSetting.user_id == user_id
-                    )
-                )
-                return result.scalar_one_or_none()
-
-    async def web_set_notification_setting(
-        self, setting: WebNotificationSetting
-    ):
-        async with self.async_session() as session:
-            async with session.begin():
-                setting.update_time = int(time.time())
-                await session.merge(setting)
-
-    async def web_add_notification_event(self, event: WebNotificationEvent):
-        async with self.async_session() as session:
-            async with session.begin():
-                session.add(event)
-
-    async def web_list_notification_events(
-        self, user_id: int, after_id: int = 0, limit: int = 100
-    ) -> List[WebNotificationEvent]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(WebNotificationEvent)
-                    .where(
-                        WebNotificationEvent.user_id == user_id,
-                        WebNotificationEvent.id > after_id,
-                    )
-                    .order_by(asc(WebNotificationEvent.id))
-                    .limit(limit)
-                )
-                return result.scalars().all()
-
     async def query_accounts_by_users(self, user_ids: List[int]) -> List[Account]:
         if not user_ids:
             return []
@@ -965,29 +775,5 @@ class SQALA:
                 )
                 return result.all()
 
-    async def web_notification_inbox(
-        self, user_id: int, limit: int = 50
-    ) -> List[WebNotificationEvent]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(WebNotificationEvent)
-                    .where(WebNotificationEvent.user_id == user_id)
-                    .order_by(desc(WebNotificationEvent.id))
-                    .limit(limit)
-                )
-                return result.scalars().all()
-
-    async def web_mark_notifications_read(
-        self, user_id: int, event_id: Optional[int] = None
-    ):
-        async with self.async_session() as session:
-            async with session.begin():
-                sql = update(WebNotificationEvent).where(
-                    WebNotificationEvent.user_id == user_id
-                )
-                if event_id is not None:
-                    sql = sql.where(WebNotificationEvent.id == event_id)
-                await session.execute(sql.values(read=True))
 
 pcr_sqla = SQALA(str(FilePath.data.value / "data.db"))

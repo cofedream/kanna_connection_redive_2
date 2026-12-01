@@ -80,7 +80,6 @@ class ClanBattle:
         self.period = ""
         self.monitor_name = ""  # 监控人 QQ 昵称（官方机器人拿不到群名片时可能为空）
         self.account_name = ""  # 监控账号的游戏昵称（开监控登录时刷新）
-        self.dao_update_time = 0  # 网页端更新标记
         self.damage_correction = DamageCorrectionTracker()
         self.entry_lock = asyncio.Lock()
         self.entries = EntryTracker('')
@@ -125,7 +124,6 @@ class ClanBattle:
         self.refresh_latest_time(clan_battle_top)
         self.damage_correction.reset(clan_battle_top)
         self.members: Dict[int, str] = await self.all_member()
-        self.dao_update_time = int(time.time())
         # 落盘登记：进程重启后靠它补发「监控已退出」，否则监控静默消失。
         monitor_registry.register(
             monitor_registry.KIND_CLAN,
@@ -385,7 +383,6 @@ class ClanBattle:
                     self.notice_tree.append(offtree_text)
                 await self.notice_text(history.order_num, 0, NoticeType.apply.value)
 
-        self.dao_update_time = int(time.time())
         self.refresh_latest_time(clan_battle_top)
 
     async def reconcile_damage(self):
@@ -533,7 +530,6 @@ class ClanbattleHandle:
             return False
 
         if self.loop_num != self.clan_info.loop_num:
-            self.clan_info.dao_update_time = int(time.time())
             monitor_registry.unregister(
                 monitor_registry.KIND_CLAN, self.clan_info.group_id, self.loop_num
             )
@@ -545,7 +541,6 @@ class ClanbattleHandle:
             return
 
         if not await check_client(self.clan_info.client):
-            self.clan_info.dao_update_time = int(time.time())
             monitor_registry.unregister(
                 monitor_registry.KIND_CLAN, self.clan_info.group_id, self.loop_num
             )
@@ -558,7 +553,6 @@ class ClanbattleHandle:
 
         if self.clan_info.error_count > 3:
             self.clan_info.error_count = 0
-            self.clan_info.dao_update_time = int(time.time())
             monitor_registry.unregister(
                 monitor_registry.KIND_CLAN, self.clan_info.group_id, self.loop_num
             )

@@ -24,12 +24,6 @@ from .get_img import render_atk_def_teams, generate_player_rank
 from .base import id_str2list
 
 name_cache = {}
-arena_web_notifier = None
-
-
-def set_arena_web_notifier(notifier):
-    global arena_web_notifier
-    arena_web_notifier = notifier
 
 
 class Arena:
@@ -75,11 +69,6 @@ class Arena:
                 f"{body}[CQ:at,qq={self.user_id}]" if "排名" in title else body
             )
             await anywhere_send(group_body, self.group_id, self.bot_id)
-        if arena_web_notifier:
-            try:
-                await arena_web_notifier(self.user_id, title, body)
-            except Exception as error:
-                logger.warning(f"竞技场网页通知发送失败：{error}")
 
     async def refresh_jjc_info(self, grand=False):
         if grand:

@@ -143,7 +143,6 @@ class HandleExitTests(unittest.IsolatedAsyncioTestCase):
             client=NS(),
             loop_num=current_loop,
             loop_check=1,
-            dao_update_time=0,
             error_count=error_count,
         )
         handle = handle_cls.__new__(handle_cls)

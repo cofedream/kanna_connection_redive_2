@@ -85,33 +85,6 @@ def pick_default_account(accounts: Iterable):
     return accounts[0]
 
 
-def pick_preferred_account(accounts: Iterable, platform: int, viewer_id: Optional[int] = None):
-    """按服务器取一个账号：优先游戏ID匹配，其次默认账号，最后入库最早的。"""
-    candidates = [item for item in sort_accounts(accounts) if item.platform == platform]
-    if viewer_id is not None:
-        for item in candidates:
-            if item.viewer_id == viewer_id:
-                return item
-    return pick_default_account(candidates)
-
-
-def pick_preferred_accounts(accounts: Iterable) -> List:
-    """按 (QQ, 服务器) 去重，每个组合优先保留默认账号。
-
-    WebUI 在「一个服务器一个账号」的前提下展示和操作账号，这里只做兜底去重，
-    不改变原有接口形状；机器人指令仍然可以看到全部账号。
-    """
-    best = {}
-    for account in sort_accounts(accounts):
-        key = (getattr(account, "user_id", None), account.platform)
-        current = best.get(key)
-        if current is None or (
-            is_default_account(account) and not is_default_account(current)
-        ):
-            best[key] = account
-    return sort_accounts(best.values())
-
-
 def group_default_accounts(accounts: Iterable) -> dict:
     """按 QQ 分组并取每人的默认账号，用于查询多个人的 BOX。"""
     grouped = {}

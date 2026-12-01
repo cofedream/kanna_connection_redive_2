@@ -25,27 +25,11 @@ class JJCSetting(Enum):
     query_local = True
 
 
-class WebSetting(Enum):
-    """
-    网页端！！！
-    enable：是否启用网页端 API。不部署前端时保持 False，机器人不会导入 FastAPI/uvicorn，
-            也不会启动后台线程和监听端口，可省掉这部分内存与启动开销；部署前端时改为 True。
-    api_host：网页端 API 监听地址
-    api_port：网页端 API 监听端口
-    cookie_secure：是否只允许 HTTPS 下携带登录 Cookie
-    web_public_url：网页端对外访问地址
-    """
-
-    enable = False
-    api_host = "127.0.0.1"
-    api_port = "12139"
-    cookie_secure = False
-    web_public_url = "http://xxxx:12138/kanna_connection"
-
-
 class BossData(Enum):
     """
-    会战boss数据，主要为网页端服务
+    会战boss数据
+    use_online：是否使用在线接口获取的boss数据（读取 info_path 缓存，缺失时用默认数据）
+    info_path：在线boss数据缓存路径
     """
 
     use_online = True
