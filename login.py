@@ -47,7 +47,9 @@ short_udid、udid和viewer_id也有提取器
 B服的uid和access_key也有提取器
 """
 
-sv = Service("你只需要好好出刀", help_=sv_help, visible=True)
+sv = Service(
+    "你只需要好好出刀", help_=sv_help, visible=True, bundle="pcr账号"
+)
 
 run_group: Dict[int, int] = {}
 client_cache: Dict[Tuple[int, int], BaseClient] = {}
