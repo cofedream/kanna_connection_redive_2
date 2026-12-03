@@ -7,8 +7,11 @@ from hoshino.typing import CQEvent, HoshinoBot
 from hoshino.util import pic2b64
 from nonebot import MessageSegment
 
-from ..database.dal import pcr_sqla, Account
-from ..login import check_client, query, run_group
+from pcr_account import Account, get_ready_service
+from pcr_client import check_client
+
+from ..database.dal import pcr_sqla
+from ..util.runtime import run_group
 from .base import best_route
 from .get_img import general_img
 from .model import ArenaPool, PrioritizedQueryItem, ArenaItem, arena_manager
@@ -58,9 +61,10 @@ async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
 
     await bot.send(ev, f"正在登录账号，请耐心等待，当前监控玩家为{account.name}")
 
+    service = await get_ready_service()
     try:
         arena = arena_manager.generate_arena(qq_id, ev.group_id if is_group else None)
-        client = await query(account)
+        client = await service.query(account)
         await arena.init(
             client,
             ev.group_id,
@@ -90,7 +94,7 @@ async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
         f"开始监控中, 可以发送【{'#' if is_group else ''}取消竞技场监控】或者顶号退出\n"
         f"#监控编号HN100{loop_num}"
     )
-    if len(await pcr_sqla.query_account(qq_id)) > 1:
+    if len(await service.list_accounts(qq_id)) > 1:
         message += "\n当前使用默认账号，如需换号请先发送【切换默认账号 序号】"
     await bot.send(ev, message)
     await arena_pool.add_task(PrioritizedQueryItem(data=ArenaItem(arena, loop_num)))

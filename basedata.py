@@ -27,16 +27,6 @@ class Platform(Enum):
     tw_id = 2
 
 
-class GamePlatform(Enum):
-    """
-    各个平台id
-    游戏登录有关
-    """
-
-    b_id = "2"
-    qu_id = "4"
-
-
 class AllowLevel(Enum):
     """
     允许别人上号等级

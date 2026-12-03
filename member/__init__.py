@@ -1,7 +1,9 @@
+from pcr_account import Account, get_ready_service
+
 from ..util.decorator import check_account_qqid
 from ..util.tools import get_qid
 from ..database.dal import pcr_sqla
-from ..database.models import Account, ClanBattleMember
+from ..database.models import ClanBattleMember
 from ..basedata import AllowLevel
 from hoshino import Service, priv
 from hoshino.typing import CQEvent
@@ -31,7 +33,8 @@ async def member_help(bot: HoshinoBot, ev: CQEvent):
 @sv.on_prefix("账号权限变更")
 async def change_account_access(bot: HoshinoBot, ev: CQEvent):
     user_id = ev.user_id
-    if not (await pcr_sqla.query_default_account(user_id)):
+    service = await get_ready_service()
+    if not (await service.default_account(user_id)):
         await bot.send(ev, "你没有绑定账号")
         return
 
@@ -47,7 +50,7 @@ async def change_account_access(bot: HoshinoBot, ev: CQEvent):
         await bot.send(ev, "无效权限等级")
         return
 
-    await pcr_sqla.change_access(user_id, num)
+    await service.change_access(user_id, num)
     await bot.send(ev, "修改成功（已应用到你的所有绑定账号）")
 
 

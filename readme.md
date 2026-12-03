@@ -22,9 +22,67 @@
 
 ---
 
+## 🔗 账号与登录：依赖 pcr-account
+
+账号绑定、默认账号、B 站帐密续期和游戏登录会话已经抽成独立插件
+[pcr-account](https://github.com/cofedream/pcr-account)。kanna 不再重复实现这些指令；
+出刀监控、竞技场、BOX/助战查询都通过它的进程级单例拿同一个已登录客户端，
+不会为同一个账号重复登录。
+
+安装（在 HoshinoBot 的 venv 里，用仓库地址，不要写本地相对路径）：
+
+```bash
+cd /path/to/HoshinoBot
+.venv/bin/pip install \
+  "pcr-account @ git+https://github.com/cofedream/pcr-account.git@main"
+```
+
+本地需要改 pcr-account 时再用 editable 覆盖（指向同一个 checkout，避免两份单例）：
+
+```bash
+.venv/bin/pip install -e /path/to/pcr-account
+```
+
+然后把 **两个** 插件都加进 `MODULES_ON`：
+
+```python
+MODULES_ON = {
+    # ...
+    'pcr-account',
+    'kanna_connection_redive_2',
+}
+```
+
+`pcr-account` 的插件目录可以 clone/symlink 成 `hoshino/modules/pcr-account`。
+kanna 在 import 阶段就会 `from pcr_account import ...`，所以 **必须 pip 安装**，
+不能只依赖 pcr-account 插件壳在 import 时注入 `sys.path`（插件按名字排序，
+kanna 会先加载）。
+
+### 数据目录与旧账号迁移
+
+- 账号库默认在 `pcr-account/data/pcr_account.db`，可以用 `PCR_ACCOUNT_DATA_DIR` 覆盖；
+- kanna 的业务库仍然是 `kanna_connection_redive_2/resource/data/data.db`
+  （会战记录、BOX、助战、成员等），两边不要混用；
+- 升级时让 pcr-account 在首次启动时导入 kanna 旧库里的 `account` / `refreshaccount`：
+
+  ```bash
+  export PCR_ACCOUNT_DATA_DIR=/path/to/HoshinoBot/hoshino/modules/pcr-account/data
+  export PCR_ACCOUNT_LEGACY_DB=/path/to/HoshinoBot/hoshino/modules/kanna_connection_redive_2/resource/data/data.db
+  ```
+
+  也可以在 pcr-account 的 `data/token.json` 里写
+  `"legacy_db": ".../resource/data/data.db"`。导入只在 `pcr_account.db` 为空时
+  执行一次，旧库只读，重复启动不会重复导入。
+- 过码 token（`lulu_token` / `ellye_token` / `lulu_public` / `captcha_wait`）现在由
+  pcr-account 的 `data/token.json` 读取；把原来 kanna `resource/data/token.json`
+  的内容搬过去即可。
+
+---
+
 ## 🔧 账号绑定指南
 
-> **提示**：以下说明中的"+" 表示空格
+> **提示**：以下说明中的"+" 表示空格。这些指令由 pcr-account 插件提供，
+> kanna 不再重复注册；用法和以前一致。
 
 ### 绑定指令
 
@@ -161,32 +219,82 @@ rank为小数点，小数点后仅只支持03456。可以叠加中间空格隔�
 
 ### 前置依赖
 
-- [multicq_send](https://github.com/SonderXiaoming/multicq_send)
-- [convert2img](https://github.com/SonderXiaoming/convert2img)
+- [pcr-account](https://github.com/cofedream/pcr-account)：账号库、B 站帐密续期与游戏登录，
+  **必须 pip 安装并在 `MODULES_ON` 里启用**；
+- [multicq_send](https://github.com/SonderXiaoming/multicq_send)、
+  [convert2img](https://github.com/SonderXiaoming/convert2img)：**无需加载**，kanna 直接 import。
 
-**⚠️ 注意**：无需加载这两个插件
+要求 Python >= 3.10。
 
 ### 安装步骤
 
 1. **拉取项目**
 
-   在 `HoshinoBot\hoshino\modules` 目录下执行：
+   在 `HoshinoBot/hoshino/modules` 目录下执行：
 
    ```bash
    git clone https://github.com/SonderXiaoming/kanna_connection_redive_2
+   git clone https://github.com/cofedream/pcr-account
    ```
 
-2. **配置模块**
+2. **安装 pcr-account**
 
-   编辑 `HoshinoBot\hoshino\config\__bot__.py` 文件，在 `MODULES_ON` 中添加：
+   在 HoshinoBot 的 venv 里安装（用仓库地址，不要写本地相对路径）：
+
+   ```bash
+   cd /path/to/HoshinoBot
+   .venv/bin/pip install \
+     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@main"
+   ```
+
+   本地开发 pcr-account 时改用 `pip install -e /path/to/pcr-account`。
+
+3. **配置模块**
+
+   编辑 `HoshinoBot/hoshino/config/__bot__.py` 文件，在 `MODULES_ON` 中添加：
 
    ```python
-   'kanna_connection_redive_2'
+   'pcr-account',
+   'kanna_connection_redive_2',
    ```
 
-3. **重启服务**
+4. **迁移旧账号（仅升级时）**
 
-   重启 HoshinoBot
+   设置 `PCR_ACCOUNT_LEGACY_DB` 指向原来的 `kanna_connection_redive_2/resource/data/data.db`，
+   pcr-account 首次启动会把 `account` / `refreshaccount` 两张表导入新库。详见上面
+   「数据目录与旧账号迁移」。
+
+5. **重启服务**
+
+   重启 HoshinoBot。启动日志里应该能看到 pcr-account 的建表/导入信息；没有账号时
+   发送【绑定账号帮助】会由 pcr-account 回复。
+
+---
+
+## 🧪 开发与测试
+
+kanna 自己的测试不启动 bot、不联网：
+
+```bash
+cd /path/to/kanna_connection_redive_2
+
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+
+python -m unittest discover -s tests -v
+# 或者：python -m pytest -q
+```
+
+`requirements.txt` 里的 pcr-account 用仓库地址；本地要同时改 kanna 和 pcr-account 时，
+在同一个 venv 里用 editable 覆盖：
+
+```bash
+pip install -e /path/to/pcr-account
+```
+
+测试覆盖账号/BOX 缓存、合刀计算、监控登记等纯逻辑；涉及账号的集成测试请直接复用
+pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 
 ---
 
@@ -195,5 +303,6 @@ rank为小数点，小数点后仅只支持03456。可以叠加中间空格隔�
 | 版本  | 说明     |
 | ----- | -------- |
 | 1.0.0 | 好的开始 |
+| 未发布 | 账号、绑定指令与游戏登录迁移到 pcr-account；kanna 只保留会战/竞技场/BOX/成员等业务表与监控状态 |
 
 ---

@@ -1,9 +1,10 @@
 import functools
 
 from hoshino import priv
+from pcr_account import get_ready_service
+
 from .tools import get_qid, other_allow
 from hoshino.typing import HoshinoBot, CQEvent
-from ..database.dal import pcr_sqla
 
 
 def check_account_qqid(func):
@@ -12,7 +13,8 @@ def check_account_qqid(func):
     async def wrapper(bot: HoshinoBot, ev: CQEvent, *arg, **kwarg):
         qq_id, is_other = get_qid(ev)
 
-        if not (account := await pcr_sqla.query_default_account(qq_id)):
+        service = await get_ready_service()
+        if not (account := await service.default_account(qq_id)):
             await bot.send(ev, "没有绑定账号，请发送【绑定账号帮助】（先加机器人好友）")
             return
 

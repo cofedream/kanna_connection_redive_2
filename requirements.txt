@@ -1,0 +1,11 @@
+# kanna 的账号与登录核心。
+#
+# 必须和 Hoshino 进程里的其他插件共用同一份安装：kanna 通过
+# pcr_account.get_ready_service() 取进程级单例，共享账号库和已登录客户端缓存。
+# 本地开发要改 pcr-account 时，再用 `pip install -e /path/to/pcr-account` 覆盖。
+pcr-account @ git+https://github.com/cofedream/pcr-account.git@main
+
+# kanna 自己的业务库（resource/data/data.db）
+SQLAlchemy>=2.0,<2.1
+sqlmodel>=0.0.16,<1.0
+aiosqlite>=0.19

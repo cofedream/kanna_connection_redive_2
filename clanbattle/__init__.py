@@ -8,15 +8,23 @@ from hoshino import Service, message_preprocessor, priv, get_self_ids
 from hoshino.typing import CQEvent, HoshinoBot
 from loguru import logger
 
+from pcr_account import (
+    Account,
+    get_ready_service,
+    resolve_monitor_account,
+)
+
+# 业务库建表必须先于本模块的 refresh_record 注册；显式 import，避免依赖
+# 插件加载器按文件名排序（不同加载器的顺序不一致）。
+from .. import bootstrap  # noqa: F401
+from ..account import query
 from ..basedata import NoticeType
-from ..database.dal import pcr_sqla, Account, RecordDao
+from ..database.dal import pcr_sqla, RecordDao
 from ..database.models import ClanBattleKPI, NoticeCache, SLDao
-from ..login import query
 from ..setting import ClientSetting
 from ..util import monitor_registry
 from ..util.auto_boss import clan_boss_info
 from ..util.decorator import check_account_qqid, check_priv_adimin
-from ..util.account_commands import resolve_monitor_account
 from ..util.member import format_monitor_name, get_member_name, remember_member_name
 from ..util.tools import anywhere_send
 from .base import (
@@ -133,7 +141,8 @@ async def clanbattle_monitor(
 
     group_id = ev.group_id
     selector = ev.message.extract_plain_text().strip()
-    accounts = await pcr_sqla.query_account(qq_id)
+    service = await get_ready_service()
+    accounts = await service.list_accounts(qq_id)
     # 不填序号用默认账号；填了序号/服务器名只影响这次监控，不改默认账号
     account, error = resolve_monitor_account(selector, accounts, account)
     if error:

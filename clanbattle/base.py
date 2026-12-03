@@ -2,10 +2,10 @@ import time
 from typing import Dict, List, Union
 
 from hoshino.modules.priconne._pcr_data import CHARA_NAME
+from pcr_client.common import InventoryInfo
 
 from ...convert2img.convert2img import grid2imgb64
 from ..basedata import FilePath, stage_dict
-from ..client.common import InventoryInfo
 from ..database.models import RecordDao
 from ..util.auto_boss import clan_boss_info
 from ..util.text2img import image_draw

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import re
-from ..database.models import Account
+from pcr_account import Account, get_ready_service, group_default_accounts
 from .create_img import generate_box_img, generate_self_support_img
 from .util import (
     get_clan_members_info,
@@ -16,7 +16,6 @@ from .util import (
 )
 from ..util.tools import get_qid, name2id, load_config
 from ..util.decorator import check_account_qqid
-from ..util.account_commands import group_default_accounts
 from ..database.dal import pcr_sqla
 from ..basedata import TALENT, FilePath
 from ..util.text2img import image_draw
@@ -50,7 +49,8 @@ sv = Service(
 
 async def _own_pcrid(qq_id: int):
     """当前默认账号的游戏ID，用于把 BOX 缓存限定在这个账号上。"""
-    account = await pcr_sqla.query_default_account(qq_id)
+    service = await get_ready_service()
+    account = await service.default_account(qq_id)
     return account.viewer_id if account else None
 
 
@@ -196,8 +196,9 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
         await bot.send(ev, msg)
         return
     members = await pcr_sqla.get_group_member(ev.group_id)
+    service = await get_ready_service()
     default_accounts = group_default_accounts(
-        await pcr_sqla.query_accounts_by_users([member.user_id for member in members])
+        await service.accounts_by_users([member.user_id for member in members])
     )
     for member in members:
         account = default_accounts.get(member.user_id)

@@ -10,26 +10,6 @@ class DataBase(SQLModel, registry=registry()):
     pass
 
 
-class Account(DataBase, table=True):
-    __table_args__ = {"keep_existing": True}
-    id: Optional[int] = Field(default=None, primary_key=True, title="序号")
-    user_id: int = Field(title="玩家QQ")
-    platform: int = Field(title="服务器编号")
-    viewer_id: Optional[int] = Field(default=None, title="游戏ID")
-    allow_others: Optional[int] = Field(default=0, title="允许他人触发")
-    is_default: Optional[int] = Field(default=0, title="是否默认账号")
-    account: Optional[str] = Field(default=None, title="uid")
-    password: Optional[str] = Field(default=None, title="access_key")
-    name: Optional[str] = Field(default=None, title="游戏昵称")
-    refresh: Optional[str] = Field(default=None, title="b站账号")
-
-
-class RefreshAccount(DataBase, table=True):
-    __table_args__ = {"keep_existing": True}
-    account: str = Field(primary_key=True, title="b站账号")
-    password: str = Field(title="b站密码")
-
-
 class RecordDao(DataBase, table=True):
     __table_args__ = {"keep_existing": True}
     id: Optional[int] = Field(default=None, primary_key=True, title="序号")
