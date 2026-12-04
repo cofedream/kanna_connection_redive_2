@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 import re
 from pcr_account import Account, get_ready_service, group_default_accounts
 from .create_img import generate_box_img, generate_support_cards_img
@@ -13,11 +12,10 @@ from .util import (
     save_support_units,
     save_player_units,
     search_target,
-    export_library,
     str2mode,
     change_support_unit,
 )
-from ..util.tools import get_qid, name2id, load_config
+from ..util.tools import get_qid, name2id
 from ..util.decorator import check_account_qqid
 from ..database.dal import pcr_sqla
 from ..basedata import TALENT, FilePath
@@ -40,8 +38,6 @@ help_text = """
 【上关卡支援 + 角色名字】换助战，可以at别人
 【我的助战】 查看自己的助战（登录会话在线时每 30 分钟自动刷新；不在线时看最后一次缓存）
 【公会深域查询】 查询公会成员的深域进度
-【导出图书馆 + 目标rank + 角色名字】 将你的box导出到兰德索尔图书馆，并且进行目标rank规划。
-rank为小数点，小数点后仅只支持03456。可以叠加中间空格隔开，示例，"导出图书馆 19.6 千爱瑠油腻华哥 18.0 小仓唯美美炸弹人"
 """.strip()
 
 sv = Service(
@@ -282,91 +278,6 @@ async def export_box(bot: HoshinoBot, ev: CQEvent):
         file=_path,
     )
     await bot.send(ev, f"用户{qq_id}json已上传至群文件")
-
-
-@sv.on_fullmatch("会战一键规划")
-@check_account_qqid
-async def recommend_clanbattle(
-    bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
-):
-    calculate_json = load_config(str(Path(__file__).parent / "clanbattle.json"))
-    calculate_dict = {float(rank): calculate_json[rank] for rank in calculate_json}
-
-    await bot.send(ev, "请耐心等候喵~")
-    info = await export_library(calculate_dict, account)
-
-    _path = str(FilePath.data.value / "temp" / f"recommend_clanbattle_{qq_id}.txt")
-    with open(_path, "w") as f:
-        f.write(info)
-
-    await bot.call_action(
-        action="upload_group_file",
-        group_id=ev.group_id,
-        name=f"recommend_clanbattle_{qq_id}.txt",
-        file=_path,
-    )
-    await bot.send(ev, f"用户{qq_id}文件已上传至群文件")
-
-
-@sv.on_fullmatch("竞技场一键规划")
-@check_account_qqid
-async def recommend_jjc(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
-    calculate_json = load_config(str(Path(__file__).parent / "jjc.json"))
-    calculate_dict = {float(rank): calculate_json[rank] for rank in calculate_json}
-
-    await bot.send(ev, "请耐心等候喵~")
-    info = await export_library(calculate_dict, account)
-
-    _path = str(FilePath.data.value / "temp" / f"recommend_jjc_{qq_id}.txt")
-    with open(_path, "w") as f:
-        f.write(info)
-    await bot.call_action(
-        action="upload_group_file",
-        group_id=ev.group_id,
-        name=f"recommend_jjc_{qq_id}.txt",
-        file=_path,
-    )
-    await bot.send(ev, f"用户{qq_id}文件已上传至群文件")
-
-
-@sv.on_prefix("导出图书馆")
-@check_account_qqid
-async def box2library(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
-    calculate = ev.message.extract_plain_text().strip().split()
-
-    try:
-        if len(calculate) % 2 != 0:
-            raise ValueError
-        calculate_dict = {
-            float(calculate[i]): calculate[i + 1] for i in range(0, len(calculate), 2)
-        }
-    except ValueError:
-        await bot.send(ev, "格式错误，示例【导出图书馆 21.0 千爱瑠雪菲 19.6 油腻】")
-        return
-
-    for rank in calculate_dict:
-        ids, msg = name2id(calculate_dict[rank])
-        if 1701 in ids or 1702 in ids:
-            await bot.send(ev, "环奈应该优先直接拉满，规划个什么。把环奈拉满了再来找我")
-            return
-        if msg:
-            await bot.send(ev, msg)
-            return
-
-        calculate_dict[rank] = ids
-    await bot.send(ev, "请耐心等候喵~")
-    info = await export_library(calculate_dict, account)
-
-    _path = str(FilePath.data.value / "temp" / f"library_{qq_id}.txt")
-    with open(_path, "w") as f:
-        f.write(info)
-    await bot.call_action(
-        action="upload_group_file",
-        group_id=ev.group_id,
-        name=f"library_{qq_id}.txt",
-        file=_path,
-    )
-    await bot.send(ev, f"用户{qq_id}文件已上传至群文件")
 
 
 @sv.on_fullmatch("公会深域查询")

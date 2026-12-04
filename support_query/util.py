@@ -1,11 +1,8 @@
-import base64
 import functools
-import gzip
-import json
 import time
 
 import traceback
-from typing import Dict, List, Union
+from typing import List, Union
 
 import pandas as pd
 from hoshino.modules.priconne.chara import fromid
@@ -14,7 +11,6 @@ from pcr_account import Account
 from pcr_client.common import SupportUnitSetting
 from pcr_client.response import (
     ClanBattleSupportUnitList2Response,
-    InventoryInfo,
     LoadIndexResponse,
     ClanBattleSupportUnitLight,
     ProfileGetResponse,
@@ -90,72 +86,6 @@ async def save_support_units(
         )
         temp_units.append(SupportUnit(**unit_info))
     await pcr_sqla.refresh_support_units(temp_units, gid)
-
-
-def generate_unit2library(target_rank: float, target_units: List[UnitData]) -> list:
-    return [
-        {
-            "e": "".join(["1" if equip.is_slot else "0" for equip in unit.equip_slot]),
-            "p": unit.promotion_level,
-            "r": str(unit.unit_rarity),
-            "u": hex(unit.id // 100)[2:],
-            "t": str(target_rank),
-            "q": (
-                str(unit.unique_equip_slot[0].enhancement_level)
-                if unit.unique_equip_slot and unit.unique_equip_slot[0].rank > 0
-                else "0"
-            ),
-            "b": "true" if unit.exceed_stage else "false",
-            "f": False,
-        }
-        for unit in target_units
-    ]
-
-
-def get_library_equip_data(equip_list: List[InventoryInfo]) -> list:
-    return [
-        {
-            "c": hex(equip.stock)[2:],
-            "e": hex(equip.id)[2:],
-            "a": "1",
-        }
-        for equip in equip_list
-    ]
-
-
-def get_library_memory_data(target_units: List[UnitData]) -> list:
-    return [{"c": "0", "u": hex(unit.id)[2:]} for unit in target_units]
-
-
-async def export_library(target_units: Dict[float, List[int]], account: Account) -> str:
-    index = await get_support_list("self_query", account)
-    query_units: Dict[float, List[UnitData]] = {
-        target_rank: [] for target_rank in target_units
-    }
-    for unit in index.unit_list:
-        if not target_units:
-            break
-        for target_rank in target_units:
-            if unit.id // 100 in target_units[target_rank]:
-                query_units[target_rank].append(unit)
-                target_units[target_rank].remove(unit.id // 100)
-                if not target_units[target_rank]:
-                    del target_units[target_rank]
-                break
-    units = []
-    all_units = []
-    for rank in query_units:
-        units += generate_unit2library(rank, query_units[rank])
-        all_units += query_units[rank]
-
-    json_str = json.dumps(
-        [
-            units,
-            get_library_equip_data(index.user_equip),
-            get_library_memory_data(all_units),
-        ]
-    )
-    return base64.b64encode(gzip.compress(json_str.encode("utf-8"))).decode("utf-8")
 
 
 mode2str = {1: "地下城", 2: "团队战/露娜塔", 3: "关卡"}
