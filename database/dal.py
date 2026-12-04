@@ -385,15 +385,43 @@ class SQALA:
     async def get_player_support_units(
         self, user_id: int, pcrid: Optional[int] = None
     ) -> List[PlayerUnit]:
+        """取某个 QQ 的支援位缓存。
+
+        ``pcrid`` 只用来过滤，不参与“算不算有缓存”的判断：传进来却一行都
+        没有时，调用方需要知道是「真的没缓存」还是「缓存属于另一个账号」。
+        因此这里只负责过滤掉非支援位（0 / NULL），账号归属交给
+        ``support_cache.pick_cached_support`` 判断。
+
+        ``pcrid=None`` 表示不限定账号（老的跨账号行为），返回该 QQ 全部支援位。
+        """
         async with self.async_session() as session:
             async with session.begin():
                 sql = select(PlayerUnit).where(
-                    PlayerUnit.user_id == user_id, PlayerUnit.support_position != 0
+                    PlayerUnit.user_id == user_id,
+                    PlayerUnit.support_position.is_not(None),
+                    PlayerUnit.support_position != 0,
                 )
                 if pcrid is not None:
                     sql = sql.where(PlayerUnit.pcrid == pcrid)
                 result = await session.execute(sql)
                 return result.scalars().all()
+
+    async def get_player_support_units_any_account(
+        self, user_id: int
+    ) -> List[PlayerUnit]:
+        """该 QQ 所有账号的支援位缓存，用于「默认账号没缓存」时回退展示。"""
+        return await self.get_player_support_units(user_id, pcrid=None)
+
+    async def get_box_cache_owners(self) -> List[int]:
+        """有 BOX 缓存的 QQ 列表。
+
+        定时刷新只按这份名单走：只有真正用过 BOX/助战的人才会被刷，
+        不会因为机器人里绑了号就挨个上线。
+        """
+        async with self.async_session() as session:
+            async with session.begin():
+                result = await session.execute(select(PlayerUnit.user_id).distinct())
+                return list(result.scalars().all())
 
     async def refresh_support_units(
         self, support_list: List[SupportUnit], group_id: int

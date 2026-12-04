@@ -1,0 +1,393 @@
+"""``我的助战`` 的端到端回归：**返回了图、但图里没有内容**。
+
+两层修复都在这里钉住：
+
+1. 数据层：支援位为 ``NULL`` 的老缓存不能被 ``support_position != 0`` 漏掉，
+   跨账号缓存要能被上层识别（否则默认账号一换就"没缓存"）；
+2. 表现层：以前是把头像贴到 ``support.png`` 截图上，缺任何一张素材就整条指令
+   报错；现在改为自绘表格（支援位 / 角色 / 等级 / Rank），只依赖字体和可选头像，
+   素材缺失时用灰块占位。
+
+画图用例在没有 Pillow 时自动跳过；不需要 hoshino，也不需要游戏账号。
+"""
+
+import asyncio
+import importlib.util
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _namespace(name, directory):
+    """``database`` / ``util`` 没有 __init__.py，按命名空间包挂上去。"""
+    module = types.ModuleType(name)
+    module.__path__ = [str(directory)]
+    sys.modules[name] = module
+    parent, _, leaf = name.rpartition(".")
+    if parent:
+        setattr(sys.modules[parent], leaf, module)
+    return module
+
+
+if str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))
+
+_pkg = types.ModuleType("kanna_connection_redive_2")
+_pkg.__path__ = [str(ROOT)]
+sys.modules.setdefault("kanna_connection_redive_2", _pkg)
+_basedata = _load("kanna_connection_redive_2.basedata", ROOT / "basedata.py")
+_pkg.basedata = _basedata
+
+# 数据库那几条用例要 sqlmodel / aiosqlite；缺依赖时跳过而不是误报失败
+HAS_DB = all(
+    importlib.util.find_spec(name) is not None for name in ("sqlmodel", "aiosqlite")
+)
+
+try:  # 真正渲染需要 PIL + hoshino 的角色头像
+    from PIL import Image  # noqa: F401
+
+    HAS_PIL = True
+except ImportError:  # pragma: no cover
+    HAS_PIL = False
+
+
+def _load_dal():
+    """加载 kanna 的 models/dal；父包 __init__ 要 hoshino，只能手动拼。"""
+    _namespace("kanna_connection_redive_2.database", ROOT / "database")
+    models = _load(
+        "kanna_connection_redive_2.database.models", ROOT / "database" / "models.py"
+    )
+    dal = _load("kanna_connection_redive_2.database.dal", ROOT / "database" / "dal.py")
+    return models, dal
+
+
+def make_row(models, unit_id, position, pcrid=111, user_id=100):
+    return models.PlayerUnit(
+        user_id=user_id,
+        pcrid=pcrid,
+        unit_id=unit_id,
+        name="玩家",
+        rarity=5,
+        love_level=8,
+        level=200,
+        rank=24,
+        equip_1="1",
+        equip_2="1",
+        equip_3="1",
+        equip_4="1",
+        equip_5="1",
+        equip_6="1",
+        support_position=position,
+    )
+
+
+@unittest.skipUnless(HAS_DB, "需要 sqlmodel / aiosqlite")
+class SupportCacheDalTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.models, self.dal = _load_dal()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmpdir.name) / "test.db")
+        self.sqla = self.dal.SQALA(self.db_path)
+        await self.sqla.create_all()
+
+    async def asyncTearDown(self):
+        await self.sqla.engine.dispose()
+        self.tmpdir.cleanup()
+
+    async def test_zero_position_rows_are_not_support(self):
+        await self.sqla.refresh_player_units(
+            [make_row(self.models, 104301, 1), make_row(self.models, 105301, 0)],
+            100,
+            111,
+        )
+        rows = await self.sqla.get_player_support_units(100, pcrid=111)
+        self.assertEqual([r.unit_id for r in rows], [104301])
+
+    async def test_null_position_rows_are_not_support(self):
+        """老库这一列是 NULL，``!= 0`` 不成立会静默漏掉——现在显式排掉。"""
+        async with self.sqla.engine.begin() as conn:
+            await conn.exec_driver_sql(
+                "INSERT INTO playerunit (user_id, pcrid, unit_id, name, rarity,"
+                " battle_rarity, unique_level, unique_level2, love_level, level,"
+                " rank, main_1, main_2, ex, union_burst, equip_1, equip_2,"
+                " equip_3, equip_4, equip_5, equip_6, support_position,"
+                " cb_ex_equip_1, cb_ex_equip_2, cb_ex_equip_3,"
+                " cb_ex_equip_1_level, cb_ex_equip_2_level, cb_ex_equip_3_level)"
+                " VALUES (100,111,104301,'n',5,5,0,0,8,200,24,0,0,0,0,"
+                "'1','1','1','1','1','1',NULL,0,0,0,0,0,0)"
+            )
+        self.assertEqual(await self.sqla.get_player_support_units(100, pcrid=111), [])
+        # 同一份数据里插一条有效支援位，NULL 那条不能影响它
+        await self.sqla.refresh_player_units([make_row(self.models, 105301, 3)], 100, 111)
+        rows = await self.sqla.get_player_support_units(100, pcrid=111)
+        self.assertEqual([r.unit_id for r in rows], [105301])
+
+    async def test_empty_cache_is_visible_as_empty(self):
+        self.assertEqual(await self.sqla.get_player_support_units(100, pcrid=111), [])
+
+    async def test_other_account_cache_is_reachable(self):
+        """默认账号查不到时，要能拿到别的账号的缓存来给提示，而不是当成没缓存。"""
+        await self.sqla.refresh_player_units([make_row(self.models, 104301, 1, pcrid=222)], 100, 222)
+        self.assertEqual(await self.sqla.get_player_support_units(100, pcrid=111), [])
+        any_rows = await self.sqla.get_player_support_units_any_account(100)
+        self.assertEqual([(r.unit_id, r.pcrid) for r in any_rows], [(104301, 222)])
+
+    async def test_pcrid_scoping_still_holds(self):
+        await self.sqla.refresh_player_units([make_row(self.models, 104301, 1, pcrid=111)], 100, 111)
+        await self.sqla.refresh_player_units([make_row(self.models, 105301, 2, pcrid=222)], 100, 222)
+        self.assertEqual(
+            [r.unit_id for r in await self.sqla.get_player_support_units(100, pcrid=111)],
+            [104301],
+        )
+        self.assertEqual(
+            [r.unit_id for r in await self.sqla.get_player_support_units(100, pcrid=222)],
+            [105301],
+        )
+
+
+class SqliteSchemaSyncTests(unittest.TestCase):
+    """``NULL`` 场景一条要手写 INSERT，列名一旦漂移这里先炸，而不是线上炸。"""
+
+    @unittest.skipUnless(HAS_DB, "需要 sqlmodel")
+    def test_insert_column_list_matches_model(self):
+        models, _dal = _load_dal()
+        columns = set(models.PlayerUnit.__table__.columns.keys())
+        used = {
+            "user_id", "pcrid", "unit_id", "name", "rarity", "battle_rarity",
+            "unique_level", "unique_level2", "love_level", "level", "rank",
+            "main_1", "main_2", "ex", "union_burst", "equip_1", "equip_2",
+            "equip_3", "equip_4", "equip_5", "equip_6", "support_position",
+            "cb_ex_equip_1", "cb_ex_equip_2", "cb_ex_equip_3",
+            "cb_ex_equip_1_level", "cb_ex_equip_2_level", "cb_ex_equip_3_level",
+        }
+        self.assertEqual(used - columns, set())
+
+
+class SupportCardsLayoutTests(unittest.TestCase):
+    """``我的助战`` 改成自绘表格后的内容规则（不画图，纯布局）。"""
+
+    def setUp(self):
+        self.create_img = _load_create_img()
+
+    def row(self, position, unit_id=1043, level=200, rank=24):
+        return types.SimpleNamespace(
+            unit_id=unit_id, level=level, rank=rank, support_position=position,
+            name="玩家", union_burst=200, main_1=200, main_2=200,
+            ex=200, cb_ex_equip_1=140001, cb_ex_equip_1_level=4,
+            cb_ex_equip_2=140002, cb_ex_equip_2_level=3, cb_ex_equip_3=0,
+            cb_ex_equip_3_level=0,
+        )
+
+    def test_always_six_rows_in_game_order(self):
+        entries = self.create_img.build_support_cards([])
+        self.assertEqual([e.position for e in entries], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(
+            [e.label for e in entries],
+            ["冒险1", "冒险2", "地下城1", "地下城2", "战队1", "战队2"],
+        )
+
+    def test_position_maps_to_expected_slot(self):
+        entries = self.create_img.build_support_cards(
+            [self.row(1), self.row(3, 1053), self.row(5, 1063)]
+        )
+        self.assertEqual(entries[0].unit.unit_id, 1043)
+        self.assertEqual(entries[2].unit.unit_id, 1053)
+        self.assertEqual(entries[4].unit.unit_id, 1063)
+        self.assertFalse(entries[1].filled)
+
+    def test_empty_slots_are_marked_unset(self):
+        entries = self.create_img.build_support_cards([self.row(2)])
+        filled = [e.position for e in entries if e.filled]
+        self.assertEqual(filled, [2])
+        self.assertEqual(entries[0].name, "")
+
+    def test_invalid_positions_are_ignored(self):
+        bad = [self.row(p) for p in (0, 7, -1, None)]
+        entries = self.create_img.build_support_cards(bad)
+        self.assertEqual([e.filled for e in entries], [False] * 6)
+
+    def test_duplicate_position_keeps_first(self):
+        entries = self.create_img.build_support_cards(
+            [self.row(1, 1043), self.row(1, 1053)]
+        )
+        self.assertEqual(entries[0].unit.unit_id, 1043)
+
+    def test_level_and_rank_are_strings(self):
+        entries = self.create_img.build_support_cards([self.row(1, 1043, 200, 24)])
+        self.assertEqual((entries[0].level, entries[0].rank), ("200", "24"))
+
+    def test_star_and_unique_are_filled(self):
+        unit = types.SimpleNamespace(
+            unit_id=1043, support_position=1, name="玩家", level=200, rank=24,
+            rarity=6, unique_level=50, unique_level2=30, love_level=12,
+        )
+        entries = self.create_img.build_support_cards([unit])
+        self.assertEqual(entries[0].star, "★6")
+        self.assertEqual(entries[0].unique, "Lv50 / Lv30")
+
+    def test_power_skills_and_cb_ex_are_filled(self):
+        entries = self.create_img.build_support_cards([self.row(1)])
+        card = entries[0]
+        self.assertEqual(card.skills, "技能 200/200/200/200")
+        self.assertEqual(card.ex, "4/3/0")
+        # 列内顺序：等级/rank、专武、EX、技能
+        self.assertEqual(card.lines()[:3], [
+            "等级 200 / Rank 24",
+            "专武 无 / 无",
+            "EX 4/3/0",
+        ])
+        self.assertIn("技能 200/200/200/200", card.lines())
+
+    def test_unset_star_and_unique(self):
+        unit = types.SimpleNamespace(
+            unit_id=1043, support_position=3, name="玩家", level=200, rank=24,
+            rarity=0, unique_level=-1, unique_level2=-1, love_level=0,
+        )
+        entries = self.create_img.build_support_cards([unit])
+        slot = entries[2]  # support_position=3 -> 地下城 1
+        self.assertEqual(slot.star, "-")
+        self.assertEqual(slot.unique, "无 / 无")
+
+
+    def test_name_lookup_failure_falls_back_to_id(self):
+        def broken(unit):
+            raise RuntimeError("没有角色表")
+
+        entries = self.create_img.build_support_cards([self.row(1, 1043)], name_of=broken)
+        self.assertEqual(entries[0].name, "角色1043")
+
+    def test_missing_level_rank_do_not_raise(self):
+        unit = types.SimpleNamespace(unit_id=1043, support_position=1)
+        entries = self.create_img.build_support_cards([unit])
+        self.assertEqual((entries[0].level, entries[0].rank), ("", ""))
+
+
+class FormatHelperTests(unittest.TestCase):
+    """星级 / 专武 的显示规则（数据来自缓存列，可能为 -1/None）。"""
+
+    def setUp(self):
+        self.create_img = _load_create_img()
+
+    def test_star(self):
+        cases = {5: "★5", 6: "★6", 0: "-", None: "-", "x": "-"}
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.create_img.format_star(value), expected)
+
+    def test_skills(self):
+        self.assertEqual(
+            self.create_img.format_skills(200, 199, 198, 197),
+            "技能 200/199/198/197",
+        )
+        self.assertEqual(self.create_img.format_skills(0, 0, 0, 0), "")
+        self.assertEqual(self.create_img.format_skills(None, None, None, None), "")
+
+    def test_cb_ex_line(self):
+        unit = types.SimpleNamespace(
+            cb_ex_equip_1=140001, cb_ex_equip_1_level=4,
+            cb_ex_equip_2=140002, cb_ex_equip_2_level=3,
+            cb_ex_equip_3=0, cb_ex_equip_3_level=0,
+        )
+        self.assertEqual(self.create_img.format_cb_ex_line(unit), "4/3/0")
+
+        empty = types.SimpleNamespace(
+            cb_ex_equip_1=0, cb_ex_equip_1_level=0,
+            cb_ex_equip_2=0, cb_ex_equip_2_level=0,
+            cb_ex_equip_3=0, cb_ex_equip_3_level=0,
+        )
+        self.assertEqual(self.create_img.format_cb_ex_line(empty), "0/0/0")
+
+    def test_unique_line(self):
+        cases = [
+            ((-1, -1), "无 / 无"),
+            ((None, None), "无 / 无"),
+            ((30, -1), "Lv30 / 无"),
+            ((30, 0), "Lv30 / 无"),
+            ((50, 30), "Lv50 / Lv30"),
+            ((0, 10), "无 / Lv10"),
+        ]
+        for (first, second), expected in cases:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(
+                    self.create_img.format_unique_line(first, second), expected
+                )
+
+class SupportCardsRenderTests(unittest.TestCase):
+    """真的画一张图：素材缺失也必须出图，不许抛异常。"""
+
+    def setUp(self):
+        if not HAS_PIL:
+            self.skipTest("需要 Pillow")
+        self.create_img = _load_create_img()
+
+    def row(self, position, unit_id=1043):
+        return types.SimpleNamespace(
+            unit_id=unit_id, level=200, rank=24, support_position=position,
+            name="宵宵", rarity=5,
+        )
+
+    def render(self, rows):
+        return asyncio.run(
+            self.create_img.generate_support_cards_img(
+                rows, name_of=lambda unit: "测试角色"
+            )
+        )
+
+    def test_renders_when_all_slots_filled(self):
+        image = self.render([self.row(p) for p in range(1, 7)])
+        self.assertGreater(image.width, 0)
+        self.assertGreater(image.height, 0)
+        # 有内容的图不是纯色：至少要有第一组列头底色
+        colors = [color for _, color in image.convert("RGB").getcolors(maxcolors=100000)]
+        self.assertIn(self.create_img.SLOT_GROUP_COLORS[1], colors)
+
+    def test_renders_when_no_rows(self):
+        image = self.render([])
+        self.assertGreater(image.height, 0)
+
+    def test_renders_when_avatar_missing(self):
+        """头像资源拿不到时用灰块占位，表还得画出来。"""
+
+        class BrokenIcon:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            @property
+            def name(self):
+                return "测试角色"
+
+            async def get_icon(self):
+                raise FileNotFoundError("icon_unit_104331.png")
+
+        self.create_img._chara_fromid = BrokenIcon
+        image = self.render([self.row(1)])
+        self.assertGreater(image.height, 0)
+
+    def test_invalid_positions_do_not_raise(self):
+        image = self.render([self.row(p) for p in (0, 7, None)])
+        self.assertGreater(image.height, 0)
+
+
+def _load_create_img():
+    """按文件路径加载 create_img；hoshino 依赖是惰性的，缺了也能画表格。"""
+    _namespace("kanna_connection_redive_2.support_query", ROOT / "support_query")
+    return _load(
+        "kanna_connection_redive_2.support_query.create_img",
+        ROOT / "support_query" / "create_img.py",
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

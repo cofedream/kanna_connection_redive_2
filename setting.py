@@ -25,6 +25,17 @@ class JJCSetting(Enum):
     query_local = True
 
 
+class SupportQuerySetting(Enum):
+    """
+    助战 / BOX 缓存设置
+    auto_refresh：会话还在时是否定时刷新 BOX 缓存（只刷已登录会话，不会顶号）
+    refresh_interval_minutes：定时刷新间隔，单位分钟
+    """
+
+    auto_refresh = True
+    refresh_interval_minutes = 30
+
+
 class BossData(Enum):
     """
     会战boss数据

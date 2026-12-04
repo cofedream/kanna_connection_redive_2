@@ -2,11 +2,14 @@ import json
 from pathlib import Path
 import re
 from pcr_account import Account, get_ready_service, group_default_accounts
-from .create_img import generate_box_img, generate_self_support_img
+from .create_img import generate_box_img, generate_support_cards_img
+from .auto_refresh import BoxAutoRefresher, summary_text
+from .support_cache import as_list, pick_cached_support
 from .util import (
     get_clan_members_info,
     get_support_list,
     read_knight_exp_rank,
+    apply_cb_ex_equips,
     save_support_units,
     save_player_units,
     search_target,
@@ -18,7 +21,10 @@ from ..util.tools import get_qid, name2id, load_config
 from ..util.decorator import check_account_qqid
 from ..database.dal import pcr_sqla
 from ..basedata import TALENT, FilePath
+from ..setting import SupportQuerySetting
 from ..util.text2img import image_draw
+from loguru import logger
+
 from hoshino import Service
 from hoshino.util import pic2b64
 from hoshino.typing import MessageSegment, CQEvent, HoshinoBot
@@ -32,7 +38,7 @@ help_text = """
 【上公会战支援 + 角色名字】换助战，可以at别人
 【上地下城支援 + 角色名字】换助战，可以at别人
 【上关卡支援 + 角色名字】换助战，可以at别人
-【我的助战】 查看自己的助战 (需要刷新box缓存)
+【我的助战】 查看自己的助战（登录会话在线时每 30 分钟自动刷新；不在线时看最后一次缓存）
 【公会深域查询】 查询公会成员的深域进度
 【导出图书馆 + 目标rank + 角色名字】 将你的box导出到兰德索尔图书馆，并且进行目标rank规划。
 rank为小数点，小数点后仅只支持03456。可以叠加中间空格隔开，示例，"导出图书馆 19.6 千爱瑠油腻华哥 18.0 小仓唯美美炸弹人"
@@ -52,6 +58,26 @@ async def _own_pcrid(qq_id: int):
     service = await get_ready_service()
     account = await service.default_account(qq_id)
     return account.viewer_id if account else None
+
+
+# 会话还在时定时刷新 BOX 缓存：只是发 API 请求，不会重新登录，所以不会顶号。
+# 没有会话的账号一律跳过（见 account.live_session），刷新名单只有用过 BOX 的 QQ。
+auto_refresher = BoxAutoRefresher(
+    interval=SupportQuerySetting.refresh_interval_minutes.value * 60
+)
+
+
+@sv.scheduled_job(
+    "interval", minutes=SupportQuerySetting.refresh_interval_minutes.value
+)
+async def auto_refresh_box_cache():
+    if not SupportQuerySetting.auto_refresh.value:
+        return
+    service = await get_ready_service()
+    outcomes = await auto_refresher.run_once(service)
+    text = summary_text(outcomes)
+    if text:
+        logger.info(text)
 
 
 @sv.on_fullmatch("查box帮助")
@@ -83,33 +109,26 @@ async def create_support_cache(
 ):
     support = await get_support_list("support_query", account)
     self_support = await get_support_list("self_query", account)
-    self_unit_list = [
-        unit_data
-        for unit_data in self_support.unit_list
-        if unit_data.id
-        in [
-            unit.unit_id
-            for unit in self_support.dispatch_units
-            if unit.position in [3, 4]
-        ]
-    ]
-    if self_unit_list:
-        unit_ex_equip_dict = {
-            equip.serial_id: (equip.ex_equipment_id, equip.enhancement_pt)
-            for equip in self_support.user_ex_equip
-        }
-        for unit in self_unit_list:
-            for equip in unit.cb_ex_equip_slot:
-                if equip.serial_id:
-                    equip.ex_equipment_id, equip.enhancement_pt = (
-                        unit_ex_equip_dict.get(equip.serial_id, (0, 0))
-                    )
-
-    if "server_error" in support:
+    if isinstance(support, dict) and "server_error" in support:
         await bot.send(ev, "可能现在不是会战的时候或者网络异常")
         return
+
+    # dispatch_units 是可选字段（不在公会/没设支援时服务器可能不给），
+    # 当成空列表处理，不要在这里抛 TypeError 把整条指令吞掉。
+    clan_positions = {
+        unit.unit_id: unit.position
+        for unit in as_list(self_support.dispatch_units)
+        if unit.position in (3, 4)
+    }
+    self_unit_list = [
+        unit_data
+        for unit_data in as_list(self_support.unit_list)
+        if unit_data.id in clan_positions
+    ]
+    apply_cb_ex_equips(self_unit_list, self_support.user_ex_equip)
+
     await save_support_units(
-        support.support_unit_list + self_unit_list,
+        as_list(getattr(support, "support_unit_list", None)) + self_unit_list,
         ev.group_id,
         self_support.user_info.user_name,
         self_support.user_info.viewer_id,
@@ -139,11 +158,25 @@ async def query_support_box(bot: HoshinoBot, ev: CQEvent):
     if ev.message.extract_plain_text().strip():
         return
     qq_id, _ = get_qid(ev)
-    supports = await pcr_sqla.get_player_support_units(
-        qq_id, pcrid=await _own_pcrid(qq_id)
+    pcrid = await _own_pcrid(qq_id)
+    cached = pick_cached_support(
+        await pcr_sqla.get_player_support_units_any_account(qq_id),
+        requested_pcrid=pcrid,
     )
-    images = await generate_self_support_img(supports)
+    # 一行支援位都没有时不要再发那张空模板：用户只会看到「只有图、没内容」，
+    # 根本不知道是没缓存还是没设助战。
+    if cached.empty:
+        await bot.send(
+            ev,
+            "没有你的助战缓存。发【刷新box缓存】让我上号读一次"
+            "（会顶号，注意别在游戏里）。",
+        )
+        return
+    hint = cached.hint()
+    images = await generate_support_cards_img(cached.rows)
     await bot.send(ev, MessageSegment.image(pic2b64(images)))
+    if hint:
+        await bot.send(ev, hint)
 
 
 @sv.on_rex(
@@ -171,17 +204,35 @@ async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
 async def create_self_cache(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
 
     player_info = await get_support_list("self_query", account)
-    await save_player_units(
-        player_info.unit_list,
-        player_info.user_chara_info,
-        player_info.user_ex_equip,
-        qq_id,
-        player_info.user_info.user_name,
-        player_info.user_info.viewer_id,
-        friend_support_list=player_info.friend_support_units,
-        support_list=player_info.dispatch_units,
-    )
-    await bot.send(ev, "刷新成功")
+    try:
+        support_count = await save_player_units(
+            player_info.unit_list,
+            player_info.user_chara_info,
+            player_info.user_ex_equip,
+            qq_id,
+            player_info.user_info.user_name,
+            player_info.user_info.viewer_id,
+            friend_support_list=player_info.friend_support_units,
+            support_list=player_info.dispatch_units,
+        )
+    except Exception as e:
+        # 以前这里只会写进 error.log，用户端看起来就是「发了没反应」，
+        # 然后一直用着空缓存发【我的助战】。
+        logger.exception("刷新box缓存失败")
+        await bot.send(ev, f"刷新失败：{e}")
+        return
+
+    # 前台刚刷过，告诉定时任务这个账号本轮不用再刷，省一次 API 调用
+    auto_refresher.mark_refreshed(qq_id, player_info.user_info.viewer_id)
+
+    if support_count:
+        await bot.send(ev, f"刷新成功，记录到 {support_count} 个支援位")
+    else:
+        await bot.send(
+            ev,
+            "BOX 已刷新，但没读到支援位。"
+            "游戏里没设助战、或者不在公会都会这样；设好助战后重新刷新一次。",
+        )
 
 
 @sv.on_prefix("公会box查询")

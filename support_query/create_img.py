@@ -1,15 +1,20 @@
 from io import BytesIO
 import itertools
 from typing import List, Tuple, Union
-from PIL import Image, ImageDraw, ImageFont, ImageColor
+from PIL import Image, ImageDraw, ImageFont
 from dataclasses import dataclass
 
 import httpx
 
 from ..database.models import PlayerUnit, SupportUnit
-from ..util.tools import cut_str, get_font_size
-from hoshino.modules.priconne.chara import fromid
+from .support_cache import SLOT_COUNT, as_list, is_valid_position
 from ..basedata import FilePath, FontPath
+
+try:  # 画图逻辑要能在没有 bot 的环境里单测；真正缺依赖时在调用处报错
+    from hoshino.modules.priconne.chara import fromid
+except ImportError:  # pragma: no cover - 只在裸环境触发
+    fromid = None
+
 import math
 
 font_cn_path = str(FontPath.pcr_font.value)
@@ -31,7 +36,6 @@ ex_star_list = [
     Image.open(res_path / "ex_star_blue.png").convert("RGBA"),
     Image.open(res_path / "ex_star_red.png").convert("RGBA"),
 ]
-im_frame = Image.open(res_path / "frame.png").convert("RGBA").resize((128, 128))
 
 
 def get_ex_equip_max_star(equipment_id: int) -> int:
@@ -109,16 +113,25 @@ async def get_ex_equipment_img(equipment_id, size) -> Image.Image:
     return image.resize((size, size), Image.LANCZOS).convert("RGBA")
 
 
+def _chara_fromid(*args, **kwargs):
+    """角色头像/名字的唯一入口；没装 hoshino 时给出可读错误。"""
+    if fromid is None:
+        raise RuntimeError("缺少 hoshino 角色模块，无法渲染角色信息")
+    return fromid(*args, **kwargs)
+
+
 async def draw_unit_img(
     info: Union[PlayerUnit, SupportUnit],
     font: ImageFont.ImageFont,
     icon_size: int,
     font_color: Tuple[int, int, int, int],
 ) -> Image.Image:
+    from ..util.tools import cut_str, get_font_size
+
     im = Image.open(res_path / "pcr_unit.png").convert("RGBA")
 
     icon = (
-        (await fromid(info.unit_id).get_icon(info.rarity))
+        (await _chara_fromid(info.unit_id).get_icon(info.rarity))
         .open()
         .convert("RGBA")
         .resize((icon_size, icon_size), Image.LANCZOS)
@@ -230,31 +243,285 @@ async def generate_box_img(
     return base
 
 
-POSITION_LIST = [(1284, 156), (1284, 459), (43, 156), (43, 459), (665, 156), (665, 459)]
 
 
-async def generate_self_support_img(data: List[PlayerUnit]):
+# ---------------------------------------------------------------------------
+# 我的助战：六个支援位一列一个，自绘
+# ---------------------------------------------------------------------------
+# 以前是把头像/文字贴到游戏截图上（support.png + support_unit.png + frame.png），
+# 还依赖 hoshino 的 gadget_* 素材画星级。机器人的 res 只要缺一层，整条指令就在
+# 渲染阶段崩掉。现在完全自绘：只依赖字体和可选头像，缺头像用灰块占位。
+#
+# 布局按「支援位是列、属性是行」排：
+#   列头：冒险1 冒险2 地下城1 地下城2 战队1 战队2
+#   行：  头像+名称+星级 / 等级+Rank / 专武 / EX（+技能）
+
+#: 支援位 -> 列头。位序与游戏内一致：1/2 冒险，3/4 地下城，5/6 战队竞赛。
+SLOT_LABELS = {
+    1: "冒险1",
+    2: "冒险2",
+    3: "地下城1",
+    4: "地下城2",
+    5: "战队1",
+    6: "战队2",
+}
+
+#: 三组支援位各用一个颜色，扫一眼就能分清哪几列属于同一组。
+SLOT_GROUP_COLORS = {
+    1: (86, 138, 88),
+    2: (86, 138, 88),
+    3: (78, 111, 168),
+    4: (78, 111, 168),
+    5: (168, 106, 78),
+    6: (168, 106, 78),
+}
+
+_COL_W = 210
+_COL_GAP = 10
+_IMG_PAD = 16
+_HEADER_H = 40
+_COL_H = 268
+_AVATAR_SIZE = 56
+
+_CARD_BG = (255, 255, 255)
+_CARD_BORDER = (227, 231, 236)
+_CARD_TEXT = (55, 55, 55)
+_CARD_MUTED = (145, 145, 145)
+_CARD_STAR = (196, 152, 28)
+
+
+@dataclass
+class SupportSlotCard:
+    """一个支援位（表格的一列）；``unit`` 为空表示这个支援位没设置。"""
+
+    position: int
+    label: str
+    name: str = ""
+    star: str = ""
+    level: str = ""
+    rank: str = ""
+    unique: str = "无"
+    ex: str = "0/0/0"
+    skills: str = ""
+    unit: object = None
+
+    @property
+    def filled(self) -> bool:
+        return self.unit is not None
+
+    def lines(self) -> List[str]:
+        """列内固定顺序：等级/rank、专武、会战EX（技能可选）。"""
+        lines = [
+            f"等级 {self.level or '-'} / Rank {self.rank or '-'}",
+            f"专武 {self.unique}",
+            f"EX {self.ex}",
+        ]
+        if self.skills:
+            lines.append(self.skills)
+        return lines
+
+
+def unit_display_name(unit) -> str:
+    """角色名；查不到就用 id 兜底，绝不抛异常。"""
+    unit_id = getattr(unit, "unit_id", None) or 0
+    try:
+        return _chara_fromid(unit_id).name
+    except Exception:
+        return f"角色{unit_id}" if unit_id else "未知角色"
+
+
+def format_star(rarity) -> str:
+    """星级显示；0/None 当作未知。"""
+    try:
+        rarity = int(rarity or 0)
+    except (TypeError, ValueError):
+        return "-"
+    return f"★{rarity}" if rarity > 0 else "-"
+
+
+def unique_level_text(value) -> str:
+    """单把专武：``Lv30`` / ``无``。"""
+    try:
+        level = int(value)
+    except (TypeError, ValueError):
+        return "无"
+    return f"Lv{level}" if level > 0 else "无"
+
+
+def format_unique_line(unique_level, unique_level2=None) -> str:
+    """专武一行：``Lv30 / 无``（专1 / 专2）。"""
+    return f"{unique_level_text(unique_level)} / {unique_level_text(unique_level2)}"
+
+
+def format_skills(union_burst, main_1, main_2, ex) -> str:
+    """技能等级：UB / 1 技 / 2 技 / EX。"""
+    def level_of(value):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    levels = [level_of(x) for x in (union_burst, main_1, main_2, ex)]
+    if not any(levels):
+        return ""
+    return "技能 " + "/".join(str(x) for x in levels)
+
+
+def format_cb_ex_line(unit) -> str:
+    """会战 EX 一行：三个坑位的强化星级，空位记 0，例如 ``0/5/5``。"""
+    levels = []
+    for index in range(1, 4):
+        if getattr(unit, f"cb_ex_equip_{index}", None):
+            levels.append(int(getattr(unit, f"cb_ex_equip_{index}_level", None) or 0))
+        else:
+            levels.append(0)
+    return "/".join(str(level) for level in levels)
+
+
+def build_support_cards(data, name_of=None) -> List[SupportSlotCard]:
+    """支援缓存 -> 固定 6 列（1~6）。
+
+    支援位非法（0/NULL/越界）忽略；同一支援位多条时取第一条。
+    列序固定，不随数据库返回顺序变化。
     """
-    支援界面图片合成
-    """
-    im = Image.open(res_path / "support.png").convert("RGBA")  # 支援图片模板
-    font = ImageFont.truetype(font_cn_path, 30)
-    rgb = ImageColor.getrgb("#4e4e4e")
-    support_unit = Image.open(res_path / "support_unit.png").convert(
-        "RGBA"
-    )  # 一个支援ui模板
+    name_of = name_of or unit_display_name
+    by_slot = {}
+    for item in as_list(data):
+        position = getattr(item, "support_position", None)
+        if not is_valid_position(position):
+            continue
+        by_slot.setdefault(int(position), item)
 
-    for unit in data:
-        bbox = POSITION_LIST[unit.support_position - 1]
-        im_yuansu = support_unit.copy()
-        c_format = fromid(unit.unit_id, unit.rarity, unit.unique_level)
-        avatar = await c_format.render_icon(115)
-        im_yuansu.paste(im=avatar, box=(28, 78), mask=avatar)
-        im_yuansu.paste(im=im_frame, box=(22, 72), mask=im_frame)
-        yuansu_draw = ImageDraw.Draw(im_yuansu)
-        yuansu_draw.text(xy=(167, 36.86), text=c_format.name, font=font, fill=rgb)
-        yuansu_draw.text(xy=(340, 101.8), text=str(unit.level), font=font, fill=rgb)
-        yuansu_draw.text(xy=(340, 159.09), text=str(unit.rank), font=font, fill=rgb)
-        im.paste(im=im_yuansu, box=bbox)
+    cards = []
+    for position in range(1, SLOT_COUNT + 1):
+        unit = by_slot.get(position)
+        card = SupportSlotCard(position, SLOT_LABELS[position], unit=unit)
+        if unit is not None:
+            try:
+                card.name = str(name_of(unit) or "")
+            except Exception:
+                card.name = ""
+            card.name = card.name or unit_display_name(unit)
+            card.star = format_star(getattr(unit, "rarity", 0))
+            card.level = str(getattr(unit, "level", "") or "")
+            card.rank = str(getattr(unit, "rank", "") or "")
+            card.unique = format_unique_line(
+                getattr(unit, "unique_level", None),
+                getattr(unit, "unique_level2", None),
+            )
+            card.ex = format_cb_ex_line(unit)
+            card.skills = format_skills(
+                getattr(unit, "union_burst", None),
+                getattr(unit, "main_1", None),
+                getattr(unit, "main_2", None),
+                getattr(unit, "ex", None),
+            )
+        cards.append(card)
+    return cards
 
+
+async def _avatar_thumb(unit, size: int = _AVATAR_SIZE) -> Image.Image:
+    """头像；取不到就用灰块占位。"""
+    try:
+        chara = _chara_fromid(
+            getattr(unit, "unit_id", 0),
+            getattr(unit, "rarity", 0),
+            0,
+        )
+        icon = await chara.get_icon()
+        return icon.open().convert("RGBA").resize((size, size), Image.LANCZOS)
+    except Exception:
+        return Image.new("RGBA", (size, size), (214, 217, 222, 255))
+
+
+def _fit_text(text: str, font, max_width: float) -> str:
+    """超宽文本截断加省略号，避免内容压到列边框上。"""
+    if font.getlength(text) <= max_width:
+        return text
+    while text and font.getlength(text + "…") > max_width:
+        text = text[:-1]
+    return text + "…"
+
+
+def _draw_centered(draw, x_center: float, y: float, text: str, font, fill) -> None:
+    width = font.getlength(text)
+    draw.text((x_center - width / 2, y), text, fill, font)
+
+
+async def _draw_slot_column(im, card: SupportSlotCard, left: int, top: int, fonts) -> None:
+    draw = ImageDraw.Draw(im)
+    box = (left, top, left + _COL_W, top + _COL_H)
+    draw.rounded_rectangle(
+        box, radius=12, fill=_CARD_BG, outline=_CARD_BORDER, width=2
+    )
+
+    # 列头：上半圆角 + 下半直角
+    color = SLOT_GROUP_COLORS.get(card.position, (78, 111, 168))
+    draw.rounded_rectangle(
+        (left, top, left + _COL_W, top + _HEADER_H), radius=12, fill=color
+    )
+    draw.rectangle(
+        (left, top + _HEADER_H - 12, left + _COL_W, top + _HEADER_H), fill=color
+    )
+    _draw_centered(
+        draw,
+        left + _COL_W / 2,
+        top + 9,
+        card.label,
+        fonts["header"],
+        (255, 255, 255),
+    )
+
+    center_x = left + _COL_W / 2
+    if not card.filled:
+        _draw_centered(draw, center_x, top + 150, "未设置", fonts["body"], _CARD_MUTED)
+        return
+
+    avatar = await _avatar_thumb(card.unit)
+    im.paste(
+        avatar,
+        (int(center_x - _AVATAR_SIZE / 2), top + _HEADER_H + 12),
+        avatar,
+    )
+
+    # 名称 + 星级（居中一行）
+    name_y = top + _HEADER_H + 12 + _AVATAR_SIZE + 8
+    max_width = _COL_W - 24
+    label = f"{card.name} {card.star}"
+    label = _fit_text(label, fonts["name"], max_width)
+    _draw_centered(draw, center_x, name_y, label, fonts["name"], _CARD_TEXT)
+
+    # 属性行
+    line_y = name_y + 34
+    for index, line in enumerate(card.lines()):
+        color_text = _CARD_MUTED if line.startswith("技能") else _CARD_TEXT
+        font = fonts["small"] if line.startswith("技能") else fonts["body"]
+        _draw_centered(
+            draw,
+            center_x,
+            line_y,
+            _fit_text(line, font, max_width),
+            font,
+            color_text,
+        )
+        line_y += 26
+
+
+async def generate_support_cards_img(data, name_of=None) -> Image.Image:
+    """``我的助战`` 的图片：六个支援位各一列，列内是角色的养成信息。"""
+    cards = build_support_cards(data, name_of=name_of)
+    width = _IMG_PAD * 2 + len(cards) * _COL_W + (len(cards) - 1) * _COL_GAP
+    height = _IMG_PAD * 2 + _COL_H
+    im = Image.new("RGB", (width, height), (245, 247, 250))
+
+    fonts = {
+        "header": ImageFont.truetype(font_cn_path, 20),
+        "name": ImageFont.truetype(font_cn_path, 20),
+        "body": ImageFont.truetype(font_cn_path, 17),
+        "small": ImageFont.truetype(font_cn_path, 16),
+    }
+
+    for index, card in enumerate(cards):
+        left = _IMG_PAD + index * (_COL_W + _COL_GAP)
+        await _draw_slot_column(im, card, left, _IMG_PAD, fonts)
     return im
