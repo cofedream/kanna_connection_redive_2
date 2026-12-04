@@ -2,7 +2,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Union
 
-from sqlalchemy import asc, delete, desc, update
+from sqlalchemy import asc, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.future import select
 from sqlalchemy.orm import sessionmaker
@@ -15,7 +15,6 @@ from .models import (
     ClanBattleKPI,
     ClanBattleMember,
     DataBase,
-    GrandDefenceCache,
     NoticeCache,
     PlayerUnit,
     RecordDao,
@@ -525,38 +524,6 @@ class SQALA:
                     .where(ArenaSetting.user_id == user_id)
                     .values(**update_valuse)
                 )
-
-    # 公主竞技场防守缓存
-
-    async def add_grand_cache(self, historys: List[GrandDefenceCache]):
-        if not historys:
-            return
-        async with self.async_session() as session:
-            async with session.begin():
-                for history in historys[::-1]:
-                    await session.merge(history)
-
-    async def query_grand_cache(self, pcrid: int, row: int) -> Union[int, None]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(GrandDefenceCache.defence)
-                    .where(
-                        GrandDefenceCache.pcrid == pcrid, GrandDefenceCache.row == row
-                    )
-                    .order_by(desc(GrandDefenceCache.vs_time))
-                )
-                return int(result) if (result := result.scalars().first()) else result
-
-    async def cache_latest_time(self, user_id: int) -> int:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(func.max(GrandDefenceCache.vs_time)).where(
-                        GrandDefenceCache.user_id == user_id
-                    )
-                )
-                return result.scalar_one_or_none() or 0
 
     async def get_all_clan_groups(self):
         async with self.async_session() as session:

@@ -2,7 +2,7 @@ import asyncio
 import math
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional
 
 from hoshino.modules.priconne import chara
 from hoshino.util import pic2b64
@@ -11,18 +11,14 @@ from nonebot import MessageSegment
 from PIL import Image
 
 from pcr_client import BaseClient, check_client
-from pcr_client.common import UnitDataForView
 
 from ..database.dal import pcr_sqla
-from ..database.models import ArenaSetting, GrandDefenceCache
-from ..basedata import Platform
+from ..database.models import ArenaSetting
 from ..errorclass import CancelledError
 from ..util.runtime import run_group
 from ..util.task_pool import PoolBase, PrioritizedQueryItemBase
 from ..util.tools import anywhere_send
-from .get_img import render_atk_def_teams, generate_player_rank
-
-from .base import id_str2list
+from .get_img import generate_player_rank
 
 name_cache = {}
 
@@ -36,7 +32,6 @@ class Arena:
         self.grand_rank = 0
         self.jjc_group = 0
         self.grand_group = 0
-        self.latest_cache_time = 0
         self.user_id = user_id
         self.account_name = ""
         self.monitor_name = ""  # 监控人显示名（官方机器人拿不到群名片时用）
@@ -81,63 +76,6 @@ class Arena:
             self.jjc_rank = jjc_info.arena_info.rank
             self.jjc_group = jjc_info.arena_info.group
 
-    async def refresh_cache(self):
-        if self.grand_rank >= 200:
-            return
-
-        battle_history = await self.client.grand_arena_history()
-        if not battle_history.grand_arena_history_list:
-            return
-
-        self.latest_cache_time = await pcr_sqla.cache_latest_time(self.user_id)
-        temp_list: List[GrandDefenceCache] = []
-
-        for history in battle_history.grand_arena_history_list:
-            if self.latest_cache_time >= history.versus_time:
-                break
-            if history.is_challenge:
-                history_detial = await self.client.grand_arena_history_detial(
-                    history.log_id
-                )
-                arena_desk = (
-                    history_detial.grand_arena_history_detail.vs_user_grand_arena_deck
-                )
-                for i, defence_data in enumerate(
-                    [arena_desk.first, arena_desk.second, arena_desk.third], 1
-                ):
-                    if not (
-                        defence := self.general_defence_cache(
-                            defence_data,
-                            history.opponent_user.viewer_id,
-                            history.versus_time,
-                            i,
-                        )
-                    ):
-                        break
-                    temp_list.append(defence)
-        self.latest_cache_time = battle_history.grand_arena_history_list[0].versus_time
-        await pcr_sqla.add_grand_cache(temp_list)
-
-    def general_defence_cache(
-        self,
-        defence_data: List[UnitDataForView],
-        viewer_id: int,
-        versus_time: int,
-        rank: int,
-    ) -> Union[GrandDefenceCache, None]:
-        if not defence_data:
-            return None
-        return GrandDefenceCache(
-            pcrid=viewer_id,
-            grand_id=self.grand_group,
-            defence=int(
-                "".join([str(Arena.format_id(unit.id)) for unit in defence_data])
-            ),
-            row=rank,
-            vs_time=versus_time,
-            user_id=self.user_id,
-        )
-
     async def jjc_query_id(self, rank: int, is_grand: bool = False) -> int:
         page = math.ceil(rank / 20)
         rank_list = (
@@ -150,88 +88,6 @@ class Arena:
     async def get_player_info(self, pcr_id: int):
         player = await self.client.profile_get(pcr_id)
         return f"{await chara.fromid(Arena.format_id(player.favorite_unit.id), player.favorite_unit.unit_rarity).get_icon_cqcode()}\n玩家姓名：{player.user_info.user_name}\nUID：{pcr_id}\n竞技场排名：{player.user_info.arena_rank}({player.user_info.arena_group})/{player.user_info.grand_arena_rank}({player.user_info.grand_arena_group})\n"
-
-    async def jjc_query(self, rank: int) -> Image.Image:
-        page = math.ceil(rank / 20)
-        rank_list = await self.client.arena_rank(page)
-        defence = rank_list.ranking[rank - (page - 1) * 20 - 1].arena_deck
-        result = await do_query(
-            [unit.id for unit in defence],
-            1 if self.platform == Platform.b_id.value else 3,
-        )
-        return await render_atk_def_teams(
-            result,
-            [[unit.id // 100 for unit in defence]],
-            rank_list.ranking[rank - (page - 1) * 20 - 1].user_name,
-            rank_list.ranking[rank - (page - 1) * 20 - 1].rank,
-        )
-
-    async def grand_query(self, rank: int) -> List[Image.Image]:
-        page = math.ceil(rank / 20)
-        rank_list = await self.client.grand_rank(page)
-        defence = rank_list.ranking[rank - (page - 1) * 20 - 1].grand_arena_deck
-        team_list = await self.get_defence(
-            rank_list.ranking[rank - (page - 1) * 20 - 1].viewer_id,
-            rank,
-            [defence.first, defence.second, defence.third],
-        )
-        team_list = [team[5:] if len(team) > 5 else team for team in team_list]
-        return await self.get_3defences_solution(
-            team_list,
-            rank_list.ranking[rank - (page - 1) * 20 - 1].user_name,
-            rank_list.ranking[rank - (page - 1) * 20 - 1].rank,
-        )
-
-    async def get_3defences_solution(
-        self, team_list: List[List[int]], user_name: str, rank: int
-    ):
-        all_query_records = [
-            [[None, -100, "placeholder"]] for _ in range(len(team_list))
-        ]
-        for query_index, team in enumerate(team_list):
-            records = await do_query(
-                [unit_id * 100 + 1 for unit_id in team],
-                1 if self.platform == Platform.b_id.value else 3,
-            )
-
-            if not records:
-                continue
-
-            if records == ["lossunit"]:
-                all_query_records[query_index].append([None, 100, "lossunit"])
-                continue
-
-            for record in records:
-                record_team = tuple(chara_obj.id for chara_obj in record["atk"])
-                all_query_records[query_index].append(
-                    [record_team, record["val"], record]
-                )
-        result = await generate_collision_free_team(all_query_records)
-        while len(team_list) < 3:
-            team_list.append([1000, 1000, 1000, 1000, 1000])
-        return await render_atk_def_teams(result, team_list, user_name, rank)
-
-    async def get_defence(
-        self, pcr_id: int, rank: int, defences: List[List[UnitDataForView]]
-    ) -> List[List[int]]:
-        if rank <= 50:
-            i = 0
-        elif rank <= 200:
-            i = 1
-        elif rank <= 500:
-            i = 2
-        else:
-            i = 3
-        defences = [
-            [Arena.format_id(unit.id) for unit in defence] for defence in defences[:i]
-        ]
-
-        for rank in range(i + 1, 3 + 1):
-            if not (team := await pcr_sqla.query_grand_cache(pcr_id, rank)):
-                break
-            defences.append(id_str2list(str(team)))
-
-        return defences
 
     async def jjc_query_page(
         self, page: int, is_grand: bool = False
@@ -315,7 +171,6 @@ class ArenaPool(PoolBase):
                     )
                 arena.jjc_rank = new_rank
             if arena.setting.grand_notice:
-                await arena.refresh_cache()
                 grand_info = await arena.client.grand_arena_info()
                 new_rank = grand_info.grand_arena_info.rank
                 if arena.grand_rank and new_rank != arena.grand_rank:

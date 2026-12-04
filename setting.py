@@ -1,5 +1,4 @@
 from enum import Enum
-from pathlib import Path
 from .basedata import FilePath
 
 
@@ -12,17 +11,6 @@ class ClientSetting(Enum):
 
     clanbattle_max = 66
     jjc_max = 33
-
-
-class JJCSetting(Enum):
-    """
-    竞技场设置
-    buff_path：缓存储存路径
-    query_local：作业网查询方法
-    """
-
-    buff_path = Path(__file__).parent.parent / "priconne" / "arena" / "buffer"
-    query_local = True
 
 
 class SupportQuerySetting(Enum):

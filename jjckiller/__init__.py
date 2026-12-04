@@ -12,7 +12,6 @@ from pcr_client import check_client
 
 from ..database.dal import pcr_sqla
 from ..util.runtime import run_group
-from .base import best_route
 from .get_img import general_img
 from .model import ArenaPool, PrioritizedQueryItem, ArenaItem, arena_manager
 from ..setting import ClientSetting
@@ -30,19 +29,15 @@ sv = Service(
 )
 
 help_text = """
-【竞技场监控】：监视排名变化，自动给出复仇阵容
+【竞技场监控】：监视排名变化
 【#竞技场监控】：同上，但是这个给群里挂，其余人无需再挂即可使用下面功能
 【竞技场状态】：查看竞技场监控状态
 【竞技场杀手 + (开启|关闭) + 竞技场】：开启竞技场提醒，默认全开
 【竞技场杀手 + (开启|关闭) + 公主竞技场】：开启公主竞技场提醒，默认全开
 【取消竞技场监控】：手动退出，对应【竞技场监控】
 【#取消竞技场监控】：手动退出，对应【#竞技场监控】
-【竞技场清次数+数字】：最大5，仅查询
-【公主竞技场清次数】：最大5，仅查询，如果有之前打过的记录，则显示之前打过的防守
 【竞技场排行榜+数字】：最大5，查询10名的排行榜，如1为1-10，2为11-20
 【公主竞技场排行榜+数字】：最大5，同上
-【竞技场查防守+数字】：迅速查作业
-【公主竞技场查防守+数字】：如果有之前打过的记录，则显示之前打过的防守
 【竞技场查ID+排名】：查询对应玩家信息
 【公主竞技场查ID+排名】：查询对应玩家信息
 ！！！请注意，ID必须大写，加号默认忽略
@@ -214,52 +209,6 @@ async def jjc_rank_page_simple(bot: HoshinoBot, ev: CQEvent):
     await bot.send(ev, f"正在查询，请稍等。当前为{msg}")
     msg = await arena.jjc_query_simple(num, is_grand)
     await bot.send(ev, "\n".join(msg))
-
-
-@sv.on_prefix("竞技场清次数", "公主竞技场清次数")
-async def jjc_route(bot: HoshinoBot, ev: CQEvent):
-    num: str = ev.message.extract_plain_text().strip()
-    is_grand = "公主" in ev.raw_message
-    if not num.isdigit():
-        await bot.send(ev, "你一定输入了奇怪的东西，爬爬")
-        return
-    num = int(num)
-    if num > 5 or num <= 0:
-        await bot.send(ev, "?爬爬，你这个数")
-        return
-    if not (arena := arena_manager.get_arena(ev.user_id)):
-        await bot.send(ev, "请先开启竞技场监控")
-        return
-
-    await arena.refresh_jjc_info(is_grand)
-    atk_list = best_route(arena.grand_rank if is_grand else arena.jjc_rank, num)
-    await bot.send(ev, "最优击剑路径(大概)：" + ",".join(map(str, atk_list)))
-    msg = (
-        [await arena.grand_query(atk_rank) for atk_rank in atk_list]
-        if is_grand
-        else [await arena.jjc_query(atk_rank) for atk_rank in atk_list]
-    )
-    await bot.send(ev, MessageSegment.image(pic2b64(await general_img(msg))))
-
-
-@sv.on_prefix("竞技场查防守", "公主竞技场查防守")
-async def query_jjc(bot: HoshinoBot, ev: CQEvent):
-    num: str = ev.message.extract_plain_text().strip()
-    is_grand = "公主" in ev.raw_message
-    if not num.isdigit():
-        await bot.send(ev, "你一定输入了奇怪的东西，爬爬")
-        return
-    num = int(num)
-    if num > 500 or num <= 0:
-        await bot.send(ev, "?爬爬，你这个数")
-        return
-    if not (arena := arena_manager.get_arena(ev.user_id, ev.group_id)):
-        await bot.send(ev, "请先开启竞技场监控")
-        return
-
-    await arena.refresh_jjc_info(is_grand)
-    msg = await arena.grand_query(num) if is_grand else await arena.jjc_query(num)
-    await bot.send(ev, MessageSegment.image(pic2b64(msg)))
 
 
 @nonebot.on_startup
