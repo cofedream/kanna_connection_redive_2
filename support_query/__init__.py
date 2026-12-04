@@ -43,7 +43,7 @@ sv = Service(
     visible=True,  # 可见性
     enable_on_default=True,  # 默认启用
     help_=help_text,  # 帮助说明
-    bundle="pcr查询",  # 帮助分类
+    bundle="pcr助战",  # 帮助分类
 )
 
 
