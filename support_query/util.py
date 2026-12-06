@@ -29,6 +29,9 @@ from nonebot import MessageSegment
 def search_target(
     targets: List[int], units: List[Union[PlayerUnit, SupportUnit]]
 ) -> List[Union[PlayerUnit, SupportUnit]]:
+    # 角色名没解析出来时 targets 是空列表，不能直接下标，否则整条指令静默失败
+    if not targets:
+        return []
     return (
         units
         if targets[0] == -1

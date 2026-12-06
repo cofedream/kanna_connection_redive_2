@@ -87,11 +87,19 @@ async def query_help(bot: HoshinoBot, ev: CQEvent):
 @reject_at_others
 async def query_clanbattle_support(bot: HoshinoBot, ev: CQEvent):
     name = ev.message.extract_plain_text().strip()
+    if not name:
+        await bot.send(ev, "请输入角色名字，例如【精准助战 环奈】；输入【所有】查全部")
+        return
     ids, msg = name2id(name)
     if msg:
         await bot.send(ev, msg)
         return
     supports = await pcr_sqla.get_support_units(ev.group_id)
+    if not supports:
+        await bot.send(
+            ev, "本群还没有助战缓存，先发【刷新助战缓存】（会顶号，注意别在游戏里）"
+        )
+        return
     units = search_target(ids, supports)
     if not units:
         await bot.send(ev, "没有找到该角色")
@@ -106,10 +114,23 @@ async def query_clanbattle_support(bot: HoshinoBot, ev: CQEvent):
 async def create_support_cache(
     bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
 ):
-    support = await get_support_list("support_query", account)
-    self_support = await get_support_list("self_query", account)
-    if isinstance(support, dict) and "server_error" in support:
-        await bot.send(ev, "可能现在不是会战的时候或者网络异常")
+    try:
+        support = await get_support_list("support_query", account)
+        self_support = await get_support_list("self_query", account)
+    except Exception as e:
+        # callapi 出错是抛异常（ApiException / 会话失效 / 断网），不是返回带
+        # "server_error" 的 dict；以前那个判断是死代码，用户侧只会「没反应」。
+        logger.exception("刷新助战缓存失败")
+        await bot.send(ev, f"刷新失败：{e}")
+        return
+
+    support_units = as_list(getattr(support, "support_unit_list", None))
+    if not support_units:
+        # 不在公会、没开公会战、公会里没人设支援时服务器会给空列表；
+        # 这时照常落库会先删掉本群已有缓存，再写进一份空的。
+        await bot.send(
+            ev, "没读到公会助战（可能不在公会、或当前不是会战），本群缓存未改动"
+        )
         return
 
     # dispatch_units 是可选字段（不在公会/没设支援时服务器可能不给），
@@ -126,12 +147,17 @@ async def create_support_cache(
     ]
     apply_cb_ex_equips(self_unit_list, self_support.user_ex_equip)
 
-    await save_support_units(
-        as_list(getattr(support, "support_unit_list", None)) + self_unit_list,
-        ev.group_id,
-        self_support.user_info.user_name,
-        self_support.user_info.viewer_id,
-    )
+    try:
+        await save_support_units(
+            support_units + self_unit_list,
+            ev.group_id,
+            self_support.user_info.user_name,
+            self_support.user_info.viewer_id,
+        )
+    except Exception as e:
+        logger.exception("写入助战缓存失败")
+        await bot.send(ev, f"刷新失败：{e}")
+        return
     await bot.send(ev, "刷新成功")
 
 
@@ -140,11 +166,19 @@ async def create_support_cache(
 async def query_box(bot: HoshinoBot, ev: CQEvent):
     qq_id = ev.user_id
     name = ev.message.extract_plain_text().strip()
+    if not name:
+        await bot.send(ev, "请输入角色名字，例如【box查询 环奈】；输入【所有】查全部")
+        return
     ids, msg = name2id(name)
     if msg:
         await bot.send(ev, msg)
         return
     supports = await pcr_sqla.get_player_units(qq_id, pcrid=await _own_pcrid(qq_id))
+    if not supports:
+        await bot.send(
+            ev, "没有你的BOX缓存，先发【刷新box缓存】（会顶号，注意别在游戏里）。"
+        )
+        return
     units = search_target(ids, supports)
     if not units:
         await bot.send(ev, "没有找到该角色")
@@ -157,6 +191,7 @@ async def query_box(bot: HoshinoBot, ev: CQEvent):
 @reject_at_others
 async def query_support_box(bot: HoshinoBot, ev: CQEvent):
     if ev.message.extract_plain_text().strip():
+        await bot.send(ev, "【我的助战】不要带参数")
         return
     qq_id = ev.user_id
     pcrid = await _own_pcrid(qq_id)
@@ -192,13 +227,17 @@ async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
     if msg:
         await bot.send(ev, msg)
         return
+    if not ids or ids[0] == -1:
+        await bot.send(ev, "请指定一个角色，例如【上公会战支援 环奈】")
+        return
     if len(ids) > 1:
         await bot.send(ev, "只能输入一个角色")
         return
     try:
         await bot.send(ev, await change_support_unit(account, ids[0], mode))
     except Exception as e:
-        await bot.send(ev, f"更换失败{str(e)}")
+        logger.exception("更换支援失败")
+        await bot.send(ev, f"更换失败：{e}")
 
 
 @sv.on_fullmatch("刷新box缓存")
@@ -246,11 +285,17 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
     if name == "所有":
         await bot.send(ev, "爬爬，你想累死我")
         return
+    if not name:
+        await bot.send(ev, "请输入角色名字，例如【公会box查询 环奈】")
+        return
     ids, msg = name2id(name)
     if msg:
         await bot.send(ev, msg)
         return
     members = await pcr_sqla.get_group_member(ev.group_id)
+    if not members:
+        await bot.send(ev, "本群还没有人绑定公会，先发【绑定本群公会】")
+        return
     service = await get_ready_service()
     default_accounts = group_default_accounts(
         await service.accounts_by_users([member.user_id for member in members])
@@ -275,20 +320,28 @@ async def query_deep_domain(bot: HoshinoBot, ev: CQEvent, account: Account, qq_i
     members = await get_clan_members_info(account)
     member_infos = []
     for member in members:
-        # 构建深域进度信息
-        talent_progress = []
-        for quest in member.quest_info.talent_quest:
-            stage = str((quest.clear_count - 1) // 10 + 1)
-            level = (quest.clear_count % 10) or 10
-            talent_progress.append(f"{TALENT[quest.talent_id-1]}: {stage}-{level}")
+        # 构建深域进度信息；单个成员字段异常只跳过他自己，不要让整条指令没反应
+        try:
+            talent_progress = []
+            for quest in member.quest_info.talent_quest:
+                stage = str((quest.clear_count - 1) // 10 + 1)
+                level = (quest.clear_count % 10) or 10
+                talent = (
+                    TALENT[quest.talent_id - 1]
+                    if 0 < quest.talent_id <= len(TALENT)
+                    else f"未知深域#{quest.talent_id}"
+                )
+                talent_progress.append(f"{talent}: {stage}-{level}")
 
-        # 构建成员信息
-        member_info = (
-            f"{member.user_info.user_name}：\n"
-            f"公主骑士等级{read_knight_exp_rank(member.user_info.princess_knight_rank_total_exp)}\n"
-            f"深域进度：{'/'.join(talent_progress)}"
-        )
-        member_infos.append(member_info)
+            progress = "/".join(talent_progress) or "无记录"
+            member_infos.append(
+                f"{member.user_info.user_name}：\n"
+                f"公主骑士等级{read_knight_exp_rank(member.user_info.princess_knight_rank_total_exp)}\n"
+                f"深域进度：{progress}"
+            )
+        except Exception:
+            logger.exception(f"读取深域进度失败：{getattr(member.user_info, 'user_name', '?')}")
+            member_infos.append(f"{getattr(member.user_info, 'user_name', '?')}：读取深域进度失败")
 
     msg = "公会成员深域进度：\n" + "\n\n".join(member_infos)
     await bot.send(ev, msg)
