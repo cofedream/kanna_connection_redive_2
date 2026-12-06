@@ -7,3 +7,22 @@ monitors.json.tmp
 clanbattlework.json
 data.db
 token.json
+
+# AI agent / 助手工具的本地状态与产物，不入库
+.workbuddy/
+.agents/
+.claude/
+.codex/
+.opencode/
+.cursor/
+.windsurf/
+.continue/
+.gemini/
+.qwen/
+.trae/
+.roo/
+.kiro/
+.aider.tags.cache*/
+.aider.chat.history.md
+.aider.input.history
+.aider.llm.history
