@@ -12,7 +12,6 @@ from ..basedata import FilePath, NoticeType
 from .models import (
     BattleEntryState,
     ArenaSetting,
-    ClanBattleKPI,
     ClanBattleMember,
     DataBase,
     NoticeCache,
@@ -330,28 +329,6 @@ class SQALA:
                     )
                 )
                 return bool(result.scalar_one_or_none())
-
-    async def get_kpis(self, group_id: int) -> List[ClanBattleKPI]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(ClanBattleKPI).where(ClanBattleKPI.group_id == group_id)
-                )
-                return result.scalars().all()
-
-    async def add_kpi_special(self, kpi: ClanBattleKPI):
-        async with self.async_session() as session:
-            async with session.begin():
-                kpi.time = int(time.time())
-                await session.merge(kpi)
-
-    async def delete_kpi(self, group_id: int, pcrid: Optional[int] = None):
-        async with self.async_session() as session:
-            async with session.begin():
-                sql = delete(ClanBattleKPI).where(ClanBattleKPI.group_id == group_id)
-                if pcrid:
-                    sql = sql.filter(ClanBattleKPI.pcrid == pcrid)
-                await session.execute(sql)
 
     # BOX部分
     async def refresh_player_units(

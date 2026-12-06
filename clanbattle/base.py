@@ -147,16 +147,6 @@ async def get_cbreport(data: list, total_damage: int, total_score: int) -> str:
     )
 
 
-async def get_kpireport(data: list) -> str:
-    return grid2imgb64(
-        [
-            [str(index + 1), member[1], str(member[0]), str(member[2]), str(member[3])]
-            for index, member in enumerate(data)
-        ],
-        ["排名", "昵称", "游戏id", "等效出刀", "补正"],
-    )
-
-
 async def get_plyerreport(data: List[RecordDao]) -> str:
     reply = []
     knife = 0

@@ -350,7 +350,7 @@ class ClanBattle:
             for order, boss in enumerate(self.boss, 1):
                 boss.fighter_num = len(self.entries.bosses.get(str(order), {}).get('entries', []))
         histories = self.damage_correction.update(clan_battle_top)
-        # 出刀详情入库（战报/催刀/KPI 都依赖这张表）。这一步同时抓取
+        # 出刀详情入库（战报/催刀都依赖这张表）。这一步同时抓取
         # time_line_report 填好 report_timings，下面击破播报才能算返秒。
         # 没有新刀的空转轮次没必要每轮都翻战斗日志：只有出现新 history、
         # 上一轮入库失败（record_pending）或监控刚启动需要回填时才抓。

@@ -20,7 +20,7 @@ from .. import bootstrap  # noqa: F401
 from ..account import query
 from ..basedata import NoticeType
 from ..database.dal import pcr_sqla, RecordDao
-from ..database.models import ClanBattleKPI, NoticeCache, SLDao
+from ..database.models import NoticeCache, SLDao
 from ..setting import ClientSetting
 from ..util import monitor_registry
 from ..util.auto_boss import clan_boss_info
@@ -35,12 +35,10 @@ from .base import (
     dao_detial,
     day_report,
     cuidao,
-    get_kpireport,
     clanbattle_report,
 )
 
 from .hedao import HedaoError, parse_hedao_command
-from .kpi import kpi_report
 from .model import ClanBattle, ClanbattleItem, ClanBattlePool, PrioritizedQueryItem
 
 help_text = """
@@ -71,12 +69,8 @@ help_text = """
 【sl】/【sl1～sl5】记录SL；只有一条进刀时自动结束计时，多条进刀时须指定王
 【sl?】栞栞今天有没有用过sl
 【修正出刀 + 出刀编号 + （完整刀|尾刀|补偿）】修正错误刀（编号来自个人战报）
-【会战KPI】查看等效出刀数
-【kpi调整 + 游戏ID + 补正】（仅管理）给某个玩家额外的kpi点数，可正可负
-【清空kpi】删除本群全部kpi补正
-【删除kpi + 游戏ID】删除该玩家的kpi补正
 【启用肃正协议】清空本群全部出刀数据（危险！！！）
-⚠️ 本插件指令只在群里生效；启用肃正协议、清空kpi、删除kpi、修正出刀未做权限校验。
+⚠️ 本插件指令只在群里生效；启用肃正协议、修正出刀未做权限校验。
 """.strip()
 
 clanbattle_info: Dict[int, ClanBattle] = {}
@@ -552,40 +546,6 @@ async def nei_gui(bot: HoshinoBot, ev: CQEvent):
         await bot.send(ev, "数据库为空，请确保开启出刀监控")
         return
     await bot.send(ev, cuidao(await day_report(data, members)))
-
-
-@sv.on_fullmatch("会战KPI", "会战kpi")
-async def get_kpi(bot: HoshinoBot, ev: CQEvent):
-    if not (data := await pcr_sqla.get_all_records(ev.group_id)):
-        await bot.send(ev, "数据库为空，请确保开启出刀监控")
-        return
-    img = await get_kpireport(kpi_report(data, await pcr_sqla.get_kpis(ev.group_id)))
-    await bot.send(ev, img)
-
-
-@sv.on_prefix("kpi调整")
-@check_priv_adimin(False)
-async def correct_kpi(bot: HoshinoBot, ev: CQEvent, qq_id: int):
-    try:
-        info = ev.message.extract_plain_text().strip().split()
-        await pcr_sqla.add_kpi_special(
-            ClanBattleKPI(group_id=ev.group_id, pcrid=int(info[0]), bouns=int(info[1]))
-        )
-        await bot.send(ev, "设置成功")
-    except Exception:
-        await bot.send(ev, "设置失败，一定是你输入了奇怪的东西，爬爬")
-
-
-@sv.on_fullmatch("清空kpi", "清空KPI")
-async def clean_kpi(bot: HoshinoBot, ev: CQEvent):
-    await pcr_sqla.delete_kpi(ev.group_id)
-    await bot.send(ev, "清空成功")
-
-
-@sv.on_prefix("删除kpi", "删除KPI")
-async def del_kpi(bot: HoshinoBot, ev: CQEvent):
-    await pcr_sqla.delete_kpi(ev.group_id, int(ev.message.extract_plain_text().strip()))
-    await bot.send(ev, "删除成功")
 
 
 @nonebot.on_startup

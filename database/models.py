@@ -75,14 +75,6 @@ class SLDao(DataBase, table=True):
     time: Optional[int] = Field(default=0, title="上次SL")
 
 
-class ClanBattleKPI(DataBase, table=True):
-    __table_args__ = {"keep_existing": True}
-    group_id: int = Field(primary_key=True, title="所属群")
-    pcrid: int = Field(primary_key=True, title="游戏ID")
-    bouns: int = Field(title="补正")
-    time: Optional[int] = Field(default=0, title="创建时间")
-
-
 class PlayerUnit(DataBase, table=True):
     __table_args__ = {"keep_existing": True}
     id: Optional[int] = Field(default=None, primary_key=True, title="序号")
