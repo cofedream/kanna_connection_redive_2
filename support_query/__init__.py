@@ -1,4 +1,3 @@
-import json
 import re
 from pcr_account import Account, get_ready_service, group_default_accounts
 from .create_img import generate_box_img, generate_support_cards_img
@@ -18,7 +17,7 @@ from .util import (
 from ..util.tools import name2id
 from ..util.decorator import check_account_qqid, reject_at_others
 from ..database.dal import pcr_sqla
-from ..basedata import TALENT, FilePath
+from ..basedata import TALENT
 from ..setting import SupportQuerySetting
 from ..util.text2img import image_draw
 from loguru import logger
@@ -40,7 +39,6 @@ help_text = """
 　例：【上公会战支援 环奈】【挂地下城支援 环奈】
 【我的助战】查看自己的助战（不要带参数；没有缓存时先发【刷新box缓存】）
 【公会深域查询】查询自己游戏内公会成员的深域进度（需先绑号）
-【导出原始box】把当前账号的BOX缓存导出成JSON发到群文件
 """.strip()
 
 sv = Service(
@@ -268,27 +266,6 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
     images = await generate_box_img(clan_info)
     result = pic2b64(images)
     await bot.send(ev, MessageSegment.image(result))
-
-
-@sv.on_fullmatch("导出原始box")
-@reject_at_others
-async def export_box(bot: HoshinoBot, ev: CQEvent):
-    qq_id = ev.user_id
-    supports = await pcr_sqla.get_player_units(
-        qq_id, pcrid=await _own_pcrid(qq_id)
-    )
-
-    _path = str(FilePath.data.value / "temp" / f"box_{qq_id}.json")
-    with open(_path, "w") as f:
-        json.dump([support.dict() for support in supports], f)
-
-    await bot.call_action(
-        action="upload_group_file",
-        group_id=ev.group_id,
-        name=f"{qq_id}.json",
-        file=_path,
-    )
-    await bot.send(ev, f"用户{qq_id}json已上传至群文件")
 
 
 @sv.on_fullmatch("公会深域查询")
