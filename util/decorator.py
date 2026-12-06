@@ -3,8 +3,31 @@ import functools
 from hoshino import priv
 from pcr_account import get_ready_service
 
-from .tools import get_qid, other_allow
+from .tools import at_others, get_qid, other_allow
 from hoshino.typing import HoshinoBot, CQEvent
+
+
+AT_OTHERS_TIP = (
+    "本功能不再支持 @ 别人，请去掉 @ 后只操作自己的账号；"
+    "需要改别人的话请让本人来发。"
+)
+
+
+def reject_at_others(func):
+    """只允许操作本人账号的指令不再接受 @ 别人。
+
+    必须放在 ``check_account_qqid`` **外层**：先拦 @，避免拿被 @ 者的账号
+    做权限判断，甚至替别人上号改支援（会顶号、会清掉他已挂的支援）。
+    """
+
+    @functools.wraps(func)
+    async def wrapper(bot: HoshinoBot, ev: CQEvent, *arg, **kwarg):
+        if at_others(ev):
+            await bot.send(ev, AT_OTHERS_TIP)
+            return
+        return await func(bot, ev, *arg, **kwarg)
+
+    return wrapper
 
 
 def check_account_qqid(func):

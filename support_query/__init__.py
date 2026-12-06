@@ -15,8 +15,8 @@ from .util import (
     str2mode,
     change_support_unit,
 )
-from ..util.tools import get_qid, name2id
-from ..util.decorator import check_account_qqid
+from ..util.tools import name2id
+from ..util.decorator import check_account_qqid, reject_at_others
 from ..database.dal import pcr_sqla
 from ..basedata import TALENT, FilePath
 from ..setting import SupportQuerySetting
@@ -29,12 +29,13 @@ from hoshino.typing import MessageSegment, CQEvent, HoshinoBot
 
 help_text = """
 * “+” 表示空格
+* 本分类指令只操作自己的账号，不支持 @ 别人（防止误改支援、顶号）
 【刷新box缓存】会顶号，请注意，机器人自动上号记录你的box与支援位
-【box查询 + 角色名字】（@别人可以查别人，角色名输入【所有】则都查）
+【box查询 + 角色名字】（只查自己；角色名输入【所有】则都查）
 【公会box查询 + 角色名字】查询本群已绑定公会成员的box，不支持【所有】
 【刷新助战缓存】会顶号，请注意，机器人自动上号记录公会助战
 【精准助战 + 角色名字】（别名【精确助战】；角色名输入【所有】则都查）
-【上/挂 + X支援 + 角色名字】换助战，可以at别人
+【上/挂 + X支援 + 角色名字】换自己的助战
 　X 可为：公会战/会战/公会/工会战/工会/地下城/露娜塔/关卡
 　例：【上公会战支援 环奈】【挂地下城支援 环奈】
 【我的助战】查看自己的助战（不要带参数；没有缓存时先发【刷新box缓存】）
@@ -85,6 +86,7 @@ async def query_help(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_prefix("精准助战", "精确助战")
+@reject_at_others
 async def query_clanbattle_support(bot: HoshinoBot, ev: CQEvent):
     name = ev.message.extract_plain_text().strip()
     ids, msg = name2id(name)
@@ -101,6 +103,7 @@ async def query_clanbattle_support(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_fullmatch("刷新助战缓存")
+@reject_at_others
 @check_account_qqid
 async def create_support_cache(
     bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
@@ -135,8 +138,9 @@ async def create_support_cache(
 
 
 @sv.on_prefix("box查询")
+@reject_at_others
 async def query_box(bot: HoshinoBot, ev: CQEvent):
-    qq_id, _ = get_qid(ev)
+    qq_id = ev.user_id
     name = ev.message.extract_plain_text().strip()
     ids, msg = name2id(name)
     if msg:
@@ -152,10 +156,11 @@ async def query_box(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_prefix("我的助战")
+@reject_at_others
 async def query_support_box(bot: HoshinoBot, ev: CQEvent):
     if ev.message.extract_plain_text().strip():
         return
-    qq_id, _ = get_qid(ev)
+    qq_id = ev.user_id
     pcrid = await _own_pcrid(qq_id)
     cached = pick_cached_support(
         await pcr_sqla.get_player_support_units_any_account(qq_id),
@@ -180,6 +185,7 @@ async def query_support_box(bot: HoshinoBot, ev: CQEvent):
 @sv.on_rex(
     r"^(上|挂)(地下城|公会|公会战|会战|工会战|工会|露娜|露娜塔|关卡)支援 ?(\S+)$"
 )
+@reject_at_others
 @check_account_qqid
 async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
     info: re.Match = ev["match"]
@@ -198,6 +204,7 @@ async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
 
 
 @sv.on_fullmatch("刷新box缓存")
+@reject_at_others
 @check_account_qqid
 async def create_self_cache(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
 
@@ -234,6 +241,7 @@ async def create_self_cache(bot: HoshinoBot, ev: CQEvent, account: Account, qq_i
 
 
 @sv.on_prefix("公会box查询")
+@reject_at_others
 async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
     clan_info = []
     name = ev.message.extract_plain_text().strip()
@@ -263,8 +271,9 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_fullmatch("导出原始box")
+@reject_at_others
 async def export_box(bot: HoshinoBot, ev: CQEvent):
-    qq_id, _ = get_qid(ev)
+    qq_id = ev.user_id
     supports = await pcr_sqla.get_player_units(
         qq_id, pcrid=await _own_pcrid(qq_id)
     )
@@ -283,6 +292,7 @@ async def export_box(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_fullmatch("公会深域查询")
+@reject_at_others
 @check_account_qqid
 async def query_deep_domain(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
     members = await get_clan_members_info(account)

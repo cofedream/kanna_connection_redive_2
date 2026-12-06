@@ -15,13 +15,33 @@ from ..basedata import AllowLevel
 
 
 def get_qid(ev: CQEvent) -> Tuple[int, bool]:
+    """消息里 @ 的目标 QQ；没有 @ 别人时就是发送者。
+
+    ``@机器人`` 只是发指令的习惯，``@全体成员`` 也不是目标，都要跳过——
+    否则 ``@bot 刷新box缓存`` 会拿机器人自己的 QQ 去找账号，回一句
+    「没有绑定账号」，看起来像指令坏了。
+    """
+    self_id = str(ev.self_id)
     return next(
         (
             (int(m.data["qq"]), True)
             for m in ev.message
-            if m.type == "at" and m.data["qq"] != "all"
+            if m.type == "at" and m.data["qq"] not in ("all", self_id)
         ),
         (ev.user_id, False),
+    )
+
+
+def at_others(ev: CQEvent) -> bool:
+    """消息里是否 @ 了「别人」。
+
+    ``@机器人`` 是群里发指令的常见习惯、``@全体成员`` 也不改变作用对象，
+    这两种都不算；只有 @ 其他 QQ 才会把指令的目标换成别人。
+    """
+    self_id = str(ev.self_id)
+    return any(
+        m.type == "at" and m.data.get("qq") not in ("all", self_id)
+        for m in ev.message
     )
 
 
