@@ -1,13 +1,13 @@
 import re
 from pcr_account import Account, get_ready_service
 from .create_img import generate_box_img, generate_support_cards_img
+from .deep_domain import build_deep_domain_table, render_deep_domain_table
 from .auto_refresh import BoxAutoRefresher, summary_text
 from .support_cache import as_list, pick_cached_support
 from .util import (
     get_clan_member_ids,
     get_clan_members_info,
     get_support_list,
-    read_knight_exp_rank,
     apply_cb_ex_equips,
     save_support_units,
     save_player_units,
@@ -18,7 +18,6 @@ from .util import (
 from ..util.tools import name2id
 from ..util.decorator import check_account_qqid, reject_at_others
 from ..database.dal import pcr_sqla
-from ..basedata import TALENT
 from ..setting import SupportQuerySetting
 from ..util.text2img import image_draw
 from loguru import logger
@@ -39,7 +38,8 @@ help_text = """
 　X 可为：公会战/会战/公会/工会战/工会/地下城/露娜塔/关卡
 　例：【上公会战支援 环奈】【挂地下城支援 环奈】
 【我的助战】查看自己的助战（不要带参数；没有缓存时先发【刷新box缓存】）
-【公会深域查询】查询自己游戏内公会成员的深域进度（需先绑号）
+【公会深域查询】查询自己游戏内公会成员的深域进度，输出表格图（需先绑号）
+　表头为 排名/昵称/骑士等级/火深域～暗深域，深域写成「阶段-层」
 """.strip()
 
 sv = Service(
@@ -330,31 +330,25 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent, account: Account, q
 @reject_at_others
 @check_account_qqid
 async def query_deep_domain(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
-    members = await get_clan_members_info(account)
-    member_infos = []
-    for member in members:
-        # 构建深域进度信息；单个成员字段异常只跳过他自己，不要让整条指令没反应
-        try:
-            talent_progress = []
-            for quest in member.quest_info.talent_quest:
-                stage = str((quest.clear_count - 1) // 10 + 1)
-                level = (quest.clear_count % 10) or 10
-                talent = (
-                    TALENT[quest.talent_id - 1]
-                    if 0 < quest.talent_id <= len(TALENT)
-                    else f"未知深域#{quest.talent_id}"
-                )
-                talent_progress.append(f"{talent}: {stage}-{level}")
+    try:
+        members = await get_clan_members_info(account)
+    except Exception as e:
+        # 以前公会为空/接口报错会直接抛出去，用户端就是「发了没反应」
+        logger.exception("读取公会成员失败")
+        await bot.send(ev, f"读取公会成员失败：{e}")
+        return
+    if not members:
+        await bot.send(ev, "没读到公会成员：你可能不在任何公会，或该账号还没加入公会")
+        return
 
-            progress = "/".join(talent_progress) or "无记录"
-            member_infos.append(
-                f"{member.user_info.user_name}：\n"
-                f"公主骑士等级{read_knight_exp_rank(member.user_info.princess_knight_rank_total_exp)}\n"
-                f"深域进度：{progress}"
-            )
-        except Exception:
-            logger.exception(f"读取深域进度失败：{getattr(member.user_info, 'user_name', '?')}")
-            member_infos.append(f"{getattr(member.user_info, 'user_name', '?')}：读取深域进度失败")
-
-    msg = "公会成员深域进度：\n" + "\n\n".join(member_infos)
-    await bot.send(ev, msg)
+    # 表头和行都由 deep_domain 整形，画图复用【当前战报】那套 grid2imgb64
+    headers, rows, failed = build_deep_domain_table(members)
+    if failed:
+        logger.warning(f"读取深域进度失败：{'、'.join(failed)}")
+    try:
+        img = render_deep_domain_table(headers, rows)
+    except Exception as e:
+        logger.exception("生成深域进度表格失败")
+        await bot.send(ev, f"生成图片失败：{e}")
+        return
+    await bot.send(ev, img)
