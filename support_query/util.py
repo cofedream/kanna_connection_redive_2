@@ -25,7 +25,7 @@ from ..basedata import FilePath
 from .box_cache import apply_cb_ex_equips, save_player_units
 from .create_img import generate_box_img
 from .support_cache import as_list, letter2chinese, parse_unit_data
-from .support_slot import cache_slot, positions, slot_index
+from .support_slot import MODE_TITLES, cache_slot, positions, slot_index
 from nonebot import MessageSegment
 
 def search_target(
@@ -111,9 +111,8 @@ async def save_support_units(
     await pcr_sqla.refresh_support_units(temp_units, gid)
 
 
-mode2str = {1: "地下城", 2: "团队战/露娜塔", 3: "关卡"}
-str2mode = {v: k for k, v in mode2str.items()}
-str2mode.update({"公会": 2, "露娜": 2, "地下": 1, "工会": 2, "会战": 2})
+#: 三个分组在回话里的叫法；和【我的助战】图片列头同一份定义（support_slot）。
+mode2str = dict(MODE_TITLES)
 
 
 async def change_support_unit(

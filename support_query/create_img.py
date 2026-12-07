@@ -9,6 +9,7 @@ from loguru import logger
 
 from ..database.models import PlayerUnit, SupportUnit
 from .support_cache import SLOT_COUNT, as_list, is_valid_position
+from .support_slot import CACHE_SLOT_MODE, MODE_TITLES
 from ..basedata import FilePath, FontPath
 
 try:  # 画图逻辑要能在没有 bot 的环境里单测；真正缺依赖时在调用处报错
@@ -269,18 +270,21 @@ async def generate_box_img(
 # 渲染阶段崩掉。现在完全自绘：只依赖字体和可选头像，缺头像用灰块占位。
 #
 # 布局按「支援位是列、属性是行」排：
-#   列头：冒险1 冒险2 地下城1 地下城2 战队1 战队2
+#   列头：分组名 + 第几位，分组名直接用国服界面里的叫法
+#         （地下城·追忆的战场 / 团队战·露娜之塔 / 关卡·活动），
+#         这样图片标题和【上 X 支援】里的 X 是同一套词
 #   行：  头像+名称+星级 / 等级+Rank / 专武 / EX（+技能）
 
-#: 支援位 -> 列头。位序与游戏内一致：1/2 冒险，3/4 地下城，5/6 战队竞赛。
-SLOT_LABELS = {
-    1: "冒险1",
-    2: "冒险2",
-    3: "地下城1",
-    4: "地下城2",
-    5: "战队1",
-    6: "战队2",
+#: 支援位 -> (分组名, 组内第几位)。一个分组两个坑位，六列只有三个标题。
+#: 位序与游戏内一致：1/2 关卡·活动，3/4 地下城，5/6 团队战。
+SLOT_GROUPS = {
+    position: (MODE_TITLES[CACHE_SLOT_MODE[position]], (position - 1) % 2 + 1)
+    for position in range(1, SLOT_COUNT + 1)
 }
+
+#: 画图顺序：国服「助战设定」页面从上到下就是 地下城 → 团队战 → 关卡。
+#: 只影响列的位置，卡片本身仍按缓存位 1~6 生成（回写缓存、单测都用那一套）。
+SLOT_DRAW_ORDER = (3, 4, 5, 6, 1, 2)
 
 #: 三组支援位各用一个颜色，扫一眼就能分清哪几列属于同一组。
 SLOT_GROUP_COLORS = {
@@ -295,8 +299,8 @@ SLOT_GROUP_COLORS = {
 _COL_W = 210
 _COL_GAP = 10
 _IMG_PAD = 16
-_HEADER_H = 40
-_COL_H = 268
+_HEADER_H = 54
+_COL_H = 284
 _AVATAR_SIZE = 56
 
 _CARD_BG = (255, 255, 255)
@@ -304,6 +308,7 @@ _CARD_BORDER = (227, 231, 236)
 _CARD_TEXT = (55, 55, 55)
 _CARD_MUTED = (145, 145, 145)
 _CARD_STAR = (196, 152, 28)
+_CARD_HEADER_SUB = (232, 238, 246)  # 列头第二行「第 1 位」的浅色
 
 
 @dataclass
@@ -311,7 +316,8 @@ class SupportSlotCard:
     """一个支援位（表格的一列）；``unit`` 为空表示这个支援位没设置。"""
 
     position: int
-    label: str
+    group: str
+    slot: int
     name: str = ""
     star: str = ""
     level: str = ""
@@ -320,6 +326,11 @@ class SupportSlotCard:
     ex: str = "0/0/0"
     skills: str = ""
     unit: object = None
+
+    @property
+    def label(self) -> str:
+        """一行标题，日志和测试用：``地下城·追忆的战场 第1位``。"""
+        return f"{self.group} 第{self.slot}位"
 
     @property
     def filled(self) -> bool:
@@ -411,7 +422,8 @@ def build_support_cards(data, name_of=None) -> List[SupportSlotCard]:
     cards = []
     for position in range(1, SLOT_COUNT + 1):
         unit = by_slot.get(position)
-        card = SupportSlotCard(position, SLOT_LABELS[position], unit=unit)
+        group, slot = SLOT_GROUPS[position]
+        card = SupportSlotCard(position, group, slot, unit=unit)
         if unit is not None:
             try:
                 card.name = str(name_of(unit) or "")
@@ -462,7 +474,7 @@ async def _draw_slot_column(im, card: SupportSlotCard, left: int, top: int, font
         box, radius=12, fill=_CARD_BG, outline=_CARD_BORDER, width=2
     )
 
-    # 列头：上半圆角 + 下半直角
+    # 列头：上半圆角 + 下半直角；两行——分组名 + 第几位
     color = SLOT_GROUP_COLORS.get(card.position, (78, 111, 168))
     draw.rounded_rectangle(
         (left, top, left + _COL_W, top + _HEADER_H), radius=12, fill=color
@@ -470,18 +482,33 @@ async def _draw_slot_column(im, card: SupportSlotCard, left: int, top: int, font
     draw.rectangle(
         (left, top + _HEADER_H - 12, left + _COL_W, top + _HEADER_H), fill=color
     )
+    center_x = left + _COL_W / 2
     _draw_centered(
         draw,
-        left + _COL_W / 2,
-        top + 9,
-        card.label,
-        fonts["header"],
+        center_x,
+        top + 8,
+        _fit_text(card.group, fonts["group"], _COL_W - 16),
+        fonts["group"],
         (255, 255, 255),
     )
+    _draw_centered(
+        draw,
+        center_x,
+        top + 31,
+        f"第 {card.slot} 位",
+        fonts["slot"],
+        _CARD_HEADER_SUB,
+    )
 
-    center_x = left + _COL_W / 2
     if not card.filled:
-        _draw_centered(draw, center_x, top + 150, "未设置", fonts["body"], _CARD_MUTED)
+        _draw_centered(
+            draw,
+            center_x,
+            top + _HEADER_H + (_COL_H - _HEADER_H) // 2 - 12,
+            "未设置",
+            fonts["body"],
+            _CARD_MUTED,
+        )
         return
 
     avatar = await _avatar_thumb(card.unit)
@@ -516,13 +543,17 @@ async def _draw_slot_column(im, card: SupportSlotCard, left: int, top: int, font
 
 async def generate_support_cards_img(data, name_of=None) -> Image.Image:
     """``我的助战`` 的图片：六个支援位各一列，列内是角色的养成信息。"""
-    cards = build_support_cards(data, name_of=name_of)
+    by_position = {
+        card.position: card for card in build_support_cards(data, name_of=name_of)
+    }
+    cards = [by_position[position] for position in SLOT_DRAW_ORDER]
     width = _IMG_PAD * 2 + len(cards) * _COL_W + (len(cards) - 1) * _COL_GAP
     height = _IMG_PAD * 2 + _COL_H
     im = Image.new("RGB", (width, height), (245, 247, 250))
 
     fonts = {
-        "header": ImageFont.truetype(font_cn_path, 20),
+        "group": ImageFont.truetype(font_cn_path, 16),
+        "slot": ImageFont.truetype(font_cn_path, 13),
         "name": ImageFont.truetype(font_cn_path, 20),
         "body": ImageFont.truetype(font_cn_path, 17),
         "small": ImageFont.truetype(font_cn_path, 16),

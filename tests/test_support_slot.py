@@ -111,5 +111,49 @@ class TestPositionMapping(unittest.TestCase):
         self.assertEqual(slot.cache_slot(2, 4), 6)
 
 
+class TestGuoFuKeywords(unittest.TestCase):
+    """分组名/指令关键词用国服叫法（地下城·追忆的战场 / 团队战·露娜之塔 / 关卡·活动）。"""
+
+    def test_titles_are_three_groups_of_two(self):
+        self.assertEqual(
+            slot.MODE_TITLES,
+            {1: "地下城·追忆的战场", 2: "团队战·露娜之塔", 3: "关卡·活动"},
+        )
+
+    def test_each_title_maps_to_its_mode(self):
+        """列头里「·」前面那个词必须能被指令认出来，图片和指令才不打架。"""
+        for mode, title in slot.MODE_TITLES.items():
+            for word in title.split("·"):
+                with self.subTest(title=title, word=word):
+                    self.assertEqual(slot.mode_of(word), mode)
+
+    def test_new_keywords_match_command(self):
+        for text, keyword, digit, mode in (
+            ("上团队战支援 环奈", "团队战", None, 2),
+            ("上露娜之塔支援1 环奈", "露娜之塔", "1", 2),
+            ("上关卡支援 环奈", "关卡", None, 3),
+            ("上活动支援2 环奈", "活动", "2", 3),
+            ("上追忆支援 环奈", "追忆", None, 1),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse(text), ("上", keyword, digit, "环奈"))
+                self.assertEqual(slot.mode_of(keyword), mode)
+
+    def test_every_keyword_is_in_pattern(self):
+        """KEYWORD_MODE 里的词都要能被正则抓到，否则就是写了个用不上的别名。"""
+        for word in slot.KEYWORD_MODE:
+            with self.subTest(word=word):
+                self.assertEqual(parse(f"上{word}支援 环奈")[1], word)
+
+    def test_cache_slot_round_trip(self):
+        """缓存列 1~6 和模式互为反函数：1/2 关卡、3/4 地下城、5/6 团队战。"""
+        for mode in (1, 2, 3):
+            for user_slot in (1, 2):
+                position = slot.game_position(mode, user_slot)
+                self.assertEqual(
+                    slot.CACHE_SLOT_MODE[slot.cache_slot(mode, position)], mode
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

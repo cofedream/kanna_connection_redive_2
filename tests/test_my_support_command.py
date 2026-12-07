@@ -194,8 +194,26 @@ class SupportCardsLayoutTests(unittest.TestCase):
         entries = self.create_img.build_support_cards([])
         self.assertEqual([e.position for e in entries], [1, 2, 3, 4, 5, 6])
         self.assertEqual(
-            [e.label for e in entries],
-            ["冒险1", "冒险2", "地下城1", "地下城2", "战队1", "战队2"],
+            [(e.group, e.slot) for e in entries],
+            [
+                ("关卡·活动", 1),
+                ("关卡·活动", 2),
+                ("地下城·追忆的战场", 1),
+                ("地下城·追忆的战场", 2),
+                ("团队战·露娜之塔", 1),
+                ("团队战·露娜之塔", 2),
+            ],
+        )
+
+    def test_draw_order_follows_guofu_tabs(self):
+        """列序跟国服页面一致：地下城 → 团队战 → 关卡（卡片本身仍按缓存位 1~6）。"""
+        order = self.create_img.SLOT_DRAW_ORDER
+        self.assertEqual(sorted(order), list(range(1, 7)))
+        self.assertEqual(
+            [self.create_img.SLOT_GROUPS[p][0] for p in order],
+            ["地下城·追忆的战场"] * 2
+            + ["团队战·露娜之塔"] * 2
+            + ["关卡·活动"] * 2,
         )
 
     def test_position_maps_to_expected_slot(self):

@@ -12,10 +12,9 @@ from .util import (
     save_support_units,
     save_player_units,
     search_target,
-    str2mode,
     change_support_unit,
 )
-from .support_slot import COMMAND_PATTERN, game_position, slot_error
+from .support_slot import COMMAND_PATTERN, game_position, mode_of, slot_error
 from ..util.tools import name2id
 from ..util.decorator import check_account_qqid, reject_at_others
 from ..database.dal import pcr_sqla
@@ -37,7 +36,9 @@ help_text = """
 　同时会刷新你自己的助战缓存，【我的助战】立刻跟着更新
 【精准助战 + 角色名字】（别名【精确助战】；角色名输入【所有】则都查）
 【上/挂 + X支援（或 X助战） + 角色名字】换自己的助战
-　X 可为：公会战/会战/公会/工会战/工会/地下城/露娜塔/关卡
+　X 和【我的助战】图片的列头一致：
+　　地下城（追忆）/ 团队战（公会战/公会/会战/工会战/工会）/
+　　露娜之塔（露娜塔）/ 关卡（活动）
 　例：【上公会战支援 环奈】【挂地下城支援 环奈】
 　支援/助战后面可加 1 或 2 指定坑位，例：【上公会战支援2 环奈】
 　不写数字时先填空位；两个都满了会下掉挂得最久的那个
@@ -251,7 +252,7 @@ async def query_support_box(bot: HoshinoBot, ev: CQEvent):
 @check_account_qqid
 async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
     info: re.Match = ev["match"]
-    mode = str2mode[info[2][:2]]
+    mode = mode_of(info[2])
     slot = int(info[3]) if info[3] else None
     if error := slot_error(slot):
         await bot.send(ev, error)

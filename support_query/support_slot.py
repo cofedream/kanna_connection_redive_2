@@ -1,15 +1,50 @@
-"""【上/挂 X支援】坑位（1/2）的换算。不 import hoshino，可以直接跑测试。
+"""【上/挂 X支援】坑位（1/2）的换算，以及三个分组的国服叫法。
 
-坑位数字由正则的 ``([12])?`` 直接抓，抓不到就是 ``None``（走「先填空位」的
-旧逻辑）。这个模块只负责一件容易出错的事：**用户视角的第 1/2 位和接口里的
-position 不是同一套编号**。
+不 import hoshino，可以直接跑测试。
 
-- 地下城（mode 1）：``clan_support_units``，position 1/2
-- 团队战 / 露娜塔（mode 2）：``clan_support_units``，position **3/4**
-- 关卡（mode 3）：``friend_support_units``，position 1/2
+坑位数字由正则的 ``([0-9])?`` 直接抓，抓不到就是 ``None``（走「先填空位」的
+旧逻辑）。这个模块负责两件容易出错、又必须「只说一遍」的事：
+
+1. **用户视角的第 1/2 位和接口里的 position 不是同一套编号**：
+
+   - 地下城（mode 1）：``clan_support_units``，position 1/2
+   - 团队战 / 露娜之塔（mode 2）：``clan_support_units``，position **3/4**
+   - 关卡 / 活动（mode 3）：``friend_support_units``，position 1/2
+
+2. **分组叫什么**：图片列头、换支援的回话、指令关键词都从这里取
+   （见 :data:`MODE_TITLES`），免得一边写「冒险/战队」、一边写「关卡/团队战」。
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+#: 三个模式在国服界面里的分组名，也是【我的助战】图片的列头。
+#: 一个分组占两个坑位，所以六列其实只有三个标题。
+MODE_TITLES: Dict[int, str] = {
+    1: "地下城·追忆的战场",
+    2: "团队战·露娜之塔",
+    3: "关卡·活动",
+}
+
+#: 指令关键词 -> 模式。``COMMAND_PATTERN`` 里出现的每个词都要在这里有对应，
+#: handler 直接查表，不再靠「关键词前两个字」反推（那样「团队战」「活动」
+#: 这种非两字词会漏）。
+KEYWORD_MODE: Dict[str, int] = {
+    "地下城": 1,
+    "追忆": 1,
+    "追忆的战场": 1,
+    "团队战": 2,
+    "团队": 2,
+    "公会战": 2,
+    "公会": 2,
+    "会战": 2,
+    "工会战": 2,
+    "工会": 2,
+    "露娜之塔": 2,
+    "露娜塔": 2,
+    "露娜": 2,
+    "关卡": 3,
+    "活动": 3,
+}
 
 #: 【上/挂 + X支援（或 X助战） + 可选坑位 + 角色名】的指令正则，handler 直接用它。
 #:
@@ -19,7 +54,8 @@ from typing import List, Optional
 #: 动那一位。这里写 ``[0-9]`` 而不是 ``[12]``，是为了让「上公会战支援3 环奈」
 #: 也能命中——交给 :func:`slot_error` 回一句「只有第 1、2 位」，而不是当没收到。
 COMMAND_PATTERN = (
-    r"^(上|挂)(地下城|公会|公会战|会战|工会战|工会|露娜|露娜塔|关卡)"
+    r"^(上|挂)(地下城|追忆的战场|追忆|团队战|团队|公会战|公会|会战|工会战|工会|"
+    r"露娜之塔|露娜塔|露娜|关卡|活动)"
     r"(?:支援|助战)\s*([0-9])?\s*(\S+)$"
 )
 
@@ -28,6 +64,15 @@ BASE_POSITION = {1: 1, 2: 3, 3: 1}
 
 #: 每个模式固定两个坑位
 SUPPORT_SLOTS = 2
+
+#: 缓存列（``PlayerUnit.support_position`` 1~6）-> 模式，正好是
+#: :func:`cache_slot` 的反函数：1/2 关卡、3/4 地下城、5/6 团队战。
+CACHE_SLOT_MODE: Dict[int, int] = {1: 3, 2: 3, 3: 1, 4: 1, 5: 2, 6: 2}
+
+
+def mode_of(keyword: str) -> int:
+    """指令里的关键词（``团队战`` / ``露娜之塔`` …）-> 模式。"""
+    return KEYWORD_MODE[keyword]
 
 
 def slot_error(slot: Optional[int]) -> Optional[str]:
