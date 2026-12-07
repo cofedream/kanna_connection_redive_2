@@ -15,14 +15,14 @@ from ..util.runtime import run_group
 from .get_img import general_img
 from .model import ArenaPool, PrioritizedQueryItem, ArenaItem, arena_manager
 from ..setting import ClientSetting
-from ..util.decorator import check_account_qqid
+from ..util.decorator import check_account_qqid, reject_at_others
 from ..util.member import format_monitor_name, get_member_name, remember_member_name
 
 arena_pool = ArenaPool(ClientSetting.jjc_max.value, 30, 20)
 
 help_text = """
 * “+” 表示空格；“#” 开头的指令使用/注册的是群监控
-【竞技场监控】监视自己的排名变化（需绑号）
+【竞技场监控】监视自己的排名变化（需绑号，不支持 @ 别人）
 【#竞技场监控】注册为群监控，群内其他人无需再挂即可使用下面的查询
 【竞技场状态】查看竞技场监控状态
 【竞技场杀手 + （开启|关闭）+ 竞技场】开启/关闭竞技场提醒，默认全开
@@ -35,6 +35,7 @@ help_text = """
 【竞技场查ID + 排名】查询该排名玩家的信息（输入排名数字，不是UID）
 【公主竞技场查ID + 排名】同上，公主竞技场
 以上查询类指令都需要先开启【竞技场监控】，或本群已有【#竞技场监控】
+⚠️ 监控（含 #群监控）只认发送者本人：不支持 @ 别人 替他开监控（那会拿别人的账号上号，把人在游戏里顶下线）。
 """.strip()
 
 sv = Service(
@@ -52,6 +53,7 @@ async def jjc_help(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_prefix("竞技场监控", "#竞技场监控")
+@reject_at_others
 @check_account_qqid
 async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
     is_group = "#" in ev.raw_message
@@ -86,7 +88,8 @@ async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
     except Exception:
         pass
     arena.account_name = game_name or account.name or arena.account_name
-    arena.monitor_name = remember_member_name(ev) if qq_id == ev.user_id else ""
+    # 已禁止 @ 别人（见 reject_at_others），qq_id 一定是发送者本人
+    arena.monitor_name = remember_member_name(ev)
     message = (
         f"开始监控中, 可以发送【{'#' if is_group else ''}取消竞技场监控】或者顶号退出\n"
         f"#监控编号HN100{loop_num}"

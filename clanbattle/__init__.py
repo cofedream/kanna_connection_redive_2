@@ -24,7 +24,7 @@ from ..database.models import NoticeCache, SLDao
 from ..setting import ClientSetting
 from ..util import monitor_registry
 from ..util.auto_boss import clan_boss_info
-from ..util.decorator import check_account_qqid, check_priv_adimin
+from ..util.decorator import check_account_qqid, check_priv_adimin, reject_at_others
 from ..util.member import format_monitor_name, get_member_name, remember_member_name
 from ..util.tools import anywhere_send
 from .base import (
@@ -43,7 +43,7 @@ from .model import ClanBattle, ClanbattleItem, ClanBattlePool, PrioritizedQueryI
 
 help_text = """
 * “+” 表示空格
-【出刀监控 + （序号/服务器）】机器人登录账号监视出刀；不填用默认账号，如【出刀监控 2】【出刀监控 B服】
+【出刀监控 + （序号/服务器）】机器人登录账号监视出刀；不填用默认账号，如【出刀监控 2】【出刀监控 B服】（不支持 @ 别人）
 【取消出刀监控】手动退出（监控人或管理）
 【状态】查看当前进度、监控状态与各王申请
 【催刀】栞栞谁没出满三刀
@@ -71,6 +71,7 @@ help_text = """
 【修正出刀 + 出刀编号 + （完整刀|尾刀|补偿）】修正错误刀（编号来自个人战报）
 【启用肃正协议】清空本群全部出刀数据（危险！！！）
 ⚠️ 本插件指令只在群里生效；启用肃正协议、修正出刀未做权限校验。
+⚠️ 【出刀监控】只给发送者本人开监控：不支持 @ 别人 替他上号（会把人顶下线），需要监控别人的号请让本人来发。
 """.strip()
 
 clanbattle_info: Dict[int, ClanBattle] = {}
@@ -129,6 +130,7 @@ async def hedao_calc(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_prefix("出刀监控")
+@reject_at_others
 @check_account_qqid
 async def clanbattle_monitor(
     bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
@@ -164,7 +166,8 @@ async def clanbattle_monitor(
 
     loop_num = clan_info.loop_num
     # 监控人以游戏昵称为主（登录时已刷新），QQ 昵称只作括注，官方机器人拿不到群名片
-    clan_info.monitor_name = remember_member_name(ev) if qq_id == ev.user_id else ""
+    # 已禁止 @ 别人（见 reject_at_others），qq_id 一定是发送者本人
+    clan_info.monitor_name = remember_member_name(ev)
     clan_info.account_name = clan_info.account_name or account.name or ""
     message = (
         f"开始监控中, 可以发送【取消出刀监控】或者顶号退出\n#监控编号HN000{loop_num}"

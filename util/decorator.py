@@ -9,15 +9,16 @@ from hoshino.typing import HoshinoBot, CQEvent
 
 AT_OTHERS_TIP = (
     "本功能不再支持 @ 别人，请去掉 @ 后只操作自己的账号；"
-    "需要改别人的话请让本人来发。"
+    "需要用别人的账号请让本人来发。"
 )
 
 
 def reject_at_others(func):
     """只允许操作本人账号的指令不再接受 @ 别人。
 
-    必须放在 ``check_account_qqid`` **外层**：先拦 @，避免拿被 @ 者的账号
-    做权限判断，甚至替别人上号改支援（会顶号、会清掉他已挂的支援）。
+    目前用于助战/BOX 分类与出刀、竞技场监控。必须放在 ``check_account_qqid``
+    **外层**：先拦 @，避免拿被 @ 者的账号做权限判断，甚至替别人上号
+    （会顶号，助战还会清掉他已挂的支援）。
     """
 
     @functools.wraps(func)
