@@ -10,6 +10,11 @@ CHAR_SIZE = 32
 CHAR_SIZE_h = 47
 font_path = str(FontPath.pcr_font.value)
 
+# 表格图（当前战报/深域等）的字体与字号：convert2img 默认的 pcrcnfont.ttf 缺字
+# （例如「栞」会画成方框），调用处统一传这份自带字体。
+TABLE_FONT_SIZE = 16
+TABLE_FONT = ImageFont.truetype(font_path, TABLE_FONT_SIZE)
+
 
 def line_break(line):
     global LINE_CHAR_COUNT_MAX

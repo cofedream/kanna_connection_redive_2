@@ -241,6 +241,9 @@ kanna 会先加载）。
   **必须 pip 安装并在 `MODULES_ON` 里启用**；
 - [multicq_send](https://github.com/SonderXiaoming/multicq_send)、
   [convert2img](https://github.com/SonderXiaoming/convert2img)：**无需加载**，kanna 直接 import。
+  `convert2img` 需为**已兼容 Pillow 10+** 的版本（内部不再直接调 `font.getsize`，
+  否则【当前战报】【我的战报】【出刀详情】等表格图会报
+  `AttributeError: 'FreeTypeFont' object has no attribute 'getsize'`）。
 
 要求 Python >= 3.10。
 
@@ -328,6 +331,7 @@ pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 | 未发布 | 移除【导出原始box】：不再把本人的 BOX 缓存写成 JSON 发到群文件（全群可下载，属个人数据外露） |
 | 未发布 | 修复助战指令的静默失败：刷新助战缓存出错/公会为空不再「发了没反应」或清空本群缓存，缺角色名、无缓存时给出提示，深域查询单成员异常不再拖垮整条指令 |
 | 未发布 | 监控类指令不再接受 @ 别人：【出刀监控】【竞技场监控】【#竞技场监控】只给发送者本人开监控，避免替他人上号顶号下线 |
+| 未发布 | 修复 Pillow 10+ 下表格图全线崩溃：`convert2img` 用 `font.getsize` 量文字，该方法 Pillow 10 起被删除，【当前战报】【我的战报】【出刀详情】及深域表格都会抛 `AttributeError`；修复在 `convert2img` 内部（`getsize` 优先、否则 `getlength`+`getmetrics`），kanna 改为给表格传自带 SourceHanSansCN 字体（`pcrcnfont` 缺字，如「栞」会画成方框） |
 | 未发布 | 【公会box查询】数据源改为与【公会深域查询】一致：按发送者账号所在游戏公会的成员匹配本地 BOX 缓存，不再依赖本群公会绑定（需先绑号）；同号多份缓存按角色去重，回复里附「公会 N 人，其中 M 人有缓存」 |
 | 未发布 | 移除「成员管理」分类：【成员管理帮助】【绑定本群公会】【删除本群公会绑定】【退出公会】【账号权限变更】五条指令与 member 模块、ClanBattleMember 模型及其数据访问方法一并删除（公会box 已改为按游戏内公会成员匹配，不再需要本群绑定）；旧库中的 clanbattlemember 表保留未删 |
 

@@ -8,7 +8,7 @@ from ...convert2img.convert2img import grid2imgb64
 from ..basedata import FilePath, stage_dict
 from ..database.models import RecordDao
 from ..util.auto_boss import clan_boss_info
-from ..util.text2img import image_draw
+from ..util.text2img import TABLE_FONT, image_draw
 from ..util.tools import daoflag2str
 
 run_path = str(FilePath.run_group.value)
@@ -143,7 +143,9 @@ async def get_cbreport(data: list, total_damage: int, total_score: int) -> str:
             ]
         )
     return grid2imgb64(
-        reply, ["排名", "昵称", "出刀次数", "造成伤害", "分数", "伤害占比", "分数占比"]
+        reply,
+        ["排名", "昵称", "出刀次数", "造成伤害", "分数", "伤害占比", "分数占比"],
+        font=TABLE_FONT,
     )
 
 
@@ -169,6 +171,7 @@ async def get_plyerreport(data: List[RecordDao]) -> str:
     return grid2imgb64(
         reply[::-1],
         ["日期", "出刀次数", "造成伤害", "BOSS", "得分", "类型", "出刀编号"],
+        font=TABLE_FONT,
     )
 
 
