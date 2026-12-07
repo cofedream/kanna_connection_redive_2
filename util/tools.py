@@ -5,13 +5,11 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple, Union
 
 from hoshino.modules.priconne import chara
-from hoshino.priv import ADMIN, check_priv
 from hoshino.typing import CQEvent
 from hoshino.util import filt_message
 from nonebot import get_bot
 from PIL import ImageFont
 from ...multicq_send import group_send
-from ..basedata import AllowLevel
 
 
 def get_qid(ev: CQEvent) -> Tuple[int, bool]:
@@ -42,13 +40,6 @@ def at_others(ev: CQEvent) -> bool:
     return any(
         m.type == "at" and m.data.get("qq") not in ("all", self_id)
         for m in ev.message
-    )
-
-
-def other_allow(ev: CQEvent, allow_level: int) -> bool:
-    return bool(
-        allow_level == AllowLevel.rbq.value
-        or (allow_level == AllowLevel.adim.value and check_priv(ev, ADMIN))
     )
 
 

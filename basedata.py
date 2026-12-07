@@ -27,19 +27,6 @@ class Platform(Enum):
     tw_id = 2
 
 
-class AllowLevel(Enum):
-    """
-    允许别人上号等级
-    0：只允许自己
-    1：允许管理
-    2：任何贱民
-    """
-
-    own = 0
-    adim = 1
-    rbq = 2
-
-
 class NoticeType(Enum):
     """
     分别表示不同的通知类型

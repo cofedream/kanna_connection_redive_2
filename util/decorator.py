@@ -3,7 +3,7 @@ import functools
 from hoshino import priv
 from pcr_account import get_ready_service
 
-from .tools import at_others, get_qid, other_allow
+from .tools import at_others, get_qid
 from hoshino.typing import HoshinoBot, CQEvent
 
 
@@ -32,19 +32,22 @@ def reject_at_others(func):
 
 
 def check_account_qqid(func):
+    """取发送者本人的默认账号，注入 ``account`` 与 ``qq_id``。
+
+    只认发送者：调用点外层都有 ``reject_at_others``，``@ 别人`` 在进来之前
+    就被拦掉了，所以这里不再有「替别人找账号」的分支（原先那套
+    ``allow_others`` 权限等级也没有指令能改了）。
+    """
 
     @functools.wraps(func)
     async def wrapper(bot: HoshinoBot, ev: CQEvent, *arg, **kwarg):
-        qq_id, is_other = get_qid(ev)
+        qq_id = ev.user_id
 
         service = await get_ready_service()
         if not (account := await service.default_account(qq_id)):
             await bot.send(ev, "没有绑定账号，请发送【绑定账号帮助】（先加机器人好友）")
             return
 
-        if is_other and not other_allow(ev, account.allow_others):
-            await bot.send(ev, "权限不足：该账号只允许本人操作，请让本人来发")
-            return
         return await func(bot, ev, *arg, account=account, qq_id=qq_id, **kwarg)
 
     return wrapper
