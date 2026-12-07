@@ -12,7 +12,6 @@ from ..basedata import FilePath, NoticeType
 from .models import (
     BattleEntryState,
     ArenaSetting,
-    ClanBattleMember,
     DataBase,
     NoticeCache,
     PlayerUnit,
@@ -439,67 +438,6 @@ class SQALA:
                 )
                 return result.scalars().all()
 
-    # 成员部分
-    async def add_member(self, member: ClanBattleMember):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.merge(member)
-
-    async def delete_member(self, group_id: int, user_id: int):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.execute(
-                    delete(ClanBattleMember).where(
-                        ClanBattleMember.user_id == user_id,
-                        ClanBattleMember.group_id == group_id,
-                    )
-                )
-
-    async def get_group_member(self, group_id: int) -> List[ClanBattleMember]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(ClanBattleMember).where(
-                        ClanBattleMember.group_id == group_id
-                    )
-                )
-                return result.scalars().all()
-
-    async def get_member_group(self, user_id: int) -> List[ClanBattleMember]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(ClanBattleMember).where(ClanBattleMember.user_id == user_id)
-                )
-                return result.scalars().all()
-
-    async def get_clan_member(
-        self, group_id: int, user_id: int
-    ) -> Optional[ClanBattleMember]:
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(ClanBattleMember).where(
-                        ClanBattleMember.group_id == group_id,
-                        ClanBattleMember.user_id == user_id,
-                    )
-                )
-                return result.scalar_one_or_none()
-
-    async def update_clan_member_role(
-        self, group_id: int, user_id: int, priority: int, group_name: str
-    ):
-        async with self.async_session() as session:
-            async with session.begin():
-                await session.merge(
-                    ClanBattleMember(
-                        group_id=group_id,
-                        user_id=user_id,
-                        group_name=group_name,
-                        priority=priority,
-                    )
-                )
-
     # 竞技场设置
     async def init_jjc_setting(self, user_setting: ArenaSetting):
         async with self.async_session() as session:
@@ -523,18 +461,6 @@ class SQALA:
                     .where(ArenaSetting.user_id == user_id)
                     .values(**update_valuse)
                 )
-
-    async def get_all_clan_groups(self):
-        async with self.async_session() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(
-                        ClanBattleMember.group_id,
-                        func.max(ClanBattleMember.group_name),
-                        func.count(ClanBattleMember.user_id),
-                    ).group_by(ClanBattleMember.group_id)
-                )
-                return result.all()
 
 
 pcr_sqla = SQALA(str(FilePath.data.value / "data.db"))

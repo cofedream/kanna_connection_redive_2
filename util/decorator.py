@@ -43,7 +43,7 @@ def check_account_qqid(func):
             return
 
         if is_other and not other_allow(ev, account.allow_others):
-            await bot.send(ev, "权限不足，请发送【成员管理帮助】")
+            await bot.send(ev, "权限不足：该账号只允许本人操作，请让本人来发")
             return
         return await func(bot, ev, *arg, account=account, qq_id=qq_id, **kwarg)
 

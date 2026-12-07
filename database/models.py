@@ -142,14 +142,6 @@ class SupportUnit(DataBase, table=True):
     cb_ex_equip_3_level: Optional[int] = Field(default=0, title="会战ex装备3等级")
 
 
-class ClanBattleMember(DataBase, table=True):
-    __table_args__ = {"keep_existing": True}
-    group_id: int = Field(primary_key=True, title="所属群")
-    user_id: int = Field(primary_key=True, title="玩家QQ")
-    group_name: str = Field(title="群名称", default="环奈连结")
-    priority: Optional[int] = Field(title="权限等级", default=0)
-
-
 class BlackUnit(DataBase, table=True):
     __table_args__ = {"keep_existing": True}
     id: Optional[int] = Field(default=None, primary_key=True, title="序号")

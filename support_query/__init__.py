@@ -295,7 +295,7 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent, account: Account, q
         return
 
     # 数据源与【公会深域查询】一致：直接读自己账号所在游戏公会的成员，
-    # 不再依赖本群绑定（ClanBattleMember）。只读缓存，不上号。
+    # 与群绑定无关。只读缓存，不上号。
     try:
         pcrids = await get_clan_member_ids(account)
     except Exception as e:
