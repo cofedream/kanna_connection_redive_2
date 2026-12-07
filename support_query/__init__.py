@@ -1,9 +1,10 @@
 import re
-from pcr_account import Account, get_ready_service, group_default_accounts
+from pcr_account import Account, get_ready_service
 from .create_img import generate_box_img, generate_support_cards_img
 from .auto_refresh import BoxAutoRefresher, summary_text
 from .support_cache import as_list, pick_cached_support
 from .util import (
+    get_clan_member_ids,
     get_clan_members_info,
     get_support_list,
     read_knight_exp_rank,
@@ -31,7 +32,7 @@ help_text = """
 * 本分类指令只操作自己的账号，不支持 @ 别人（防止误改支援、顶号）
 【刷新box缓存】会顶号，请注意，机器人自动上号记录你的box与支援位
 【box查询 + 角色名字】（只查自己；角色名输入【所有】则都查）
-【公会box查询 + 角色名字】查询本群已绑定公会成员的box，不支持【所有】
+【公会box查询 + 角色名字】查询自己游戏内公会成员的box，不支持【所有】（需先绑号）
 【刷新助战缓存】会顶号，请注意，机器人自动上号记录公会助战
 【精准助战 + 角色名字】（别名【精确助战】；角色名输入【所有】则都查）
 【上/挂 + X支援 + 角色名字】换自己的助战
@@ -279,8 +280,8 @@ async def create_self_cache(bot: HoshinoBot, ev: CQEvent, account: Account, qq_i
 
 @sv.on_prefix("公会box查询")
 @reject_at_others
-async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
-    clan_info = []
+@check_account_qqid
+async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int):
     name = ev.message.extract_plain_text().strip()
     if name == "所有":
         await bot.send(ev, "爬爬，你想累死我")
@@ -292,25 +293,37 @@ async def query_clanbattle_box(bot: HoshinoBot, ev: CQEvent):
     if msg:
         await bot.send(ev, msg)
         return
-    members = await pcr_sqla.get_group_member(ev.group_id)
-    if not members:
-        await bot.send(ev, "本群还没有人绑定公会，先发【绑定本群公会】")
+
+    # 数据源与【公会深域查询】一致：直接读自己账号所在游戏公会的成员，
+    # 不再依赖本群绑定（ClanBattleMember）。只读缓存，不上号。
+    try:
+        pcrids = await get_clan_member_ids(account)
+    except Exception as e:
+        logger.exception("读取公会成员失败")
+        await bot.send(ev, f"读取公会成员失败：{e}")
         return
-    service = await get_ready_service()
-    default_accounts = group_default_accounts(
-        await service.accounts_by_users([member.user_id for member in members])
-    )
-    for member in members:
-        account = default_accounts.get(member.user_id)
-        pcrid = account.viewer_id if account else None
-        units = await pcr_sqla.get_player_units(member.user_id, pcrid=pcrid)
-        clan_info += search_target(ids, units)
-    if len(clan_info) == 0:
-        await bot.send(ev, "没有找到该角色")
+    if not pcrids:
+        await bot.send(ev, "没读到公会成员：你可能不在任何公会，或该账号还没加入公会")
         return
-    images = await generate_box_img(clan_info)
-    result = pic2b64(images)
-    await bot.send(ev, MessageSegment.image(result))
+
+    clan_units = await pcr_sqla.get_player_units_by_pcrids(pcrids)
+    if not clan_units:
+        await bot.send(
+            ev,
+            f"公会 {len(pcrids)} 人，但还没有人刷新过 box 缓存。"
+            "让成员各发一次【刷新box缓存】（会顶号）后再查。",
+        )
+        return
+
+    cached_owners = len({unit.pcrid for unit in clan_units})
+    coverage = f"公会 {len(pcrids)} 人，其中 {cached_owners} 人有 box 缓存"
+    units = search_target(ids, clan_units)
+    if not units:
+        await bot.send(ev, f"没有找到该角色（{coverage}，图里只会有缓存过的人）")
+        return
+    images = await generate_box_img(units)
+    await bot.send(ev, MessageSegment.image(pic2b64(images)))
+    await bot.send(ev, f"{coverage}，只显示有缓存的人")
 
 
 @sv.on_fullmatch("公会深域查询")

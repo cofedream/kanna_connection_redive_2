@@ -358,6 +358,28 @@ class SQALA:
                 result = await session.execute(sql)
                 return result.scalars().all()
 
+    async def get_player_units_by_pcrids(self, pcrids: List[int]) -> List[PlayerUnit]:
+        """一次查出这批游戏 ID 的 BOX 缓存（公会 box 查询用）。
+
+        同一个号被两个 QQ 各刷过时会存两份，按 (pcrid, unit_id) 只保留 id
+        最大（最后写入）的那份；结果按 (name, pcrid, unit_id) 排序，让同一
+        个人的角色在图里连在一起。
+        """
+        if not pcrids:
+            return []
+        async with self.async_session() as session:
+            async with session.begin():
+                result = await session.execute(
+                    select(PlayerUnit)
+                    .where(PlayerUnit.pcrid.in_(pcrids))
+                    .order_by(asc(PlayerUnit.id))
+                )
+                units = result.scalars().all()
+        latest = {}
+        for unit in units:
+            latest[(unit.pcrid, unit.unit_id)] = unit
+        return sorted(latest.values(), key=lambda u: (u.name, u.pcrid, u.unit_id))
+
     async def get_player_support_units(
         self, user_id: int, pcrid: Optional[int] = None
     ) -> List[PlayerUnit]:

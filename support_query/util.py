@@ -23,7 +23,7 @@ from ..database.dal import pcr_sqla
 from ..basedata import FilePath
 from .box_cache import apply_cb_ex_equips, save_player_units
 from .create_img import generate_box_img
-from .support_cache import letter2chinese, parse_unit_data
+from .support_cache import as_list, letter2chinese, parse_unit_data
 from nonebot import MessageSegment
 
 def search_target(
@@ -57,6 +57,24 @@ async def get_clan_members_info(account: Account) -> List[ProfileGetResponse]:
     return [
         await client.profile_get(member.viewer_id) for member in clan_info.clan.members
     ]
+
+
+async def get_clan_member_ids(account: Account) -> List[int]:
+    """发送者账号所在游戏公会的成员 viewer_id（去重排序）。
+
+    只发 home_index + clan_info 两次请求：公会 box 查询是拿这批 viewer_id
+    去本地缓存里匹配，不需要像深域查询那样逐个 profile_get 读进度。
+    不在公会（clan_id 为 0）时返回空列表。
+    """
+    client = await query(account)
+    home_index = await client.home_index()
+    clan_id = home_index.user_clan.clan_id
+    if not clan_id:
+        return []
+    clan_info = await client.clan_info(clan_id)
+    return sorted(
+        {member.viewer_id for member in as_list(clan_info.clan.members)}
+    )
 
 
 async def save_support_units(
