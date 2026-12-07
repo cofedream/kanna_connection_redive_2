@@ -2,11 +2,12 @@ import functools
 import time
 
 import traceback
-from typing import List, Union
+from typing import List, Optional, Union
 
 import pandas as pd
 from hoshino.modules.priconne.chara import fromid
 from hoshino.util import pic2b64
+from loguru import logger
 from pcr_account import Account
 from pcr_client.common import SupportUnitSetting
 from pcr_client.response import (
@@ -24,6 +25,7 @@ from ..basedata import FilePath
 from .box_cache import apply_cb_ex_equips, save_player_units
 from .create_img import generate_box_img
 from .support_cache import as_list, letter2chinese, parse_unit_data
+from .support_slot import cache_slot, positions, slot_index
 from nonebot import MessageSegment
 
 def search_target(
@@ -118,9 +120,21 @@ async def change_support_unit(
     account: Account,
     support_unit_id: int,
     mode: int,
+    position: Optional[int] = None,
     include_image: bool = True,
+    user_id: Optional[int] = None,
 ):
+    """把某个角色挂到支援位。
+
+    ``position`` 为接口里的坑位（1/2/3/4），``None`` 表示没指定：
+    先填空位，两个都满了就下掉**挂得最久**的那个；指定了就只动那个坑位，
+    占着的人同样受「不足 30 分钟不能结束」的限制。
+
+    ``user_id`` 给了就在成功后顺手改本地缓存的那一行支援位，这样【我的助战】
+    立刻是对的，不用等下一次【刷新box缓存】。
+    """
     result = ""
+    changed = False
     try:
         client = await query(account)
         player_info = await client.load_index()
@@ -143,7 +157,10 @@ async def change_support_unit(
         for i in mode2str:
             for unit in current_support[i - 1]:
                 if unit.unit_id == unit_id:
-                    return f"{support_unit_name}已经在{mode2str[i]}支援中"
+                    return (
+                        f"{support_unit_name}已经在{mode2str[i]}支援中"
+                        f"（第{slot_index(i, unit.position)}位）"
+                    )
 
         unit_info = next(
             (unit for unit in player_info.unit_list if unit.id == unit_id),
@@ -160,61 +177,108 @@ async def change_support_unit(
         # "action": 1=上 2=下
         # "unit_id": xxxx01
         target_support = current_support[mode - 1]
-        num_support = len(target_support)
+        support_type = 2 if mode == 3 else 1
 
-        try_position = {1, 2} if mode != 2 else {3, 4}  # 查询目标支援是否有坑位。
-        if num_support == 0:  # 若有坑位，记录坑位。
-            try_position = try_position.pop()
-        elif num_support == 1:
-            try_position = (try_position - {target_support[0].position}).pop()
-        else:  # 若无坑位，查询是否可终止原支援
-            available_change = [
-                x for x in target_support if time.time() - x.support_start_time > 1800
-            ]
-            if not available_change:  # 若无法终止原支援，程序终止
-                return f"{mode_str}当前已挂满且均不足30分钟，无法结束支援"
-            # 若两个都可终止，终止挂的时间较早的那个
-            try_change = min(available_change, key=lambda x: x.support_start_time)
-            try_position = try_change.position
-
+        async def end_support(unit: SupportUnitSetting):
+            """结束某个支援，返回回话片段。"""
             await client.change_support_unit(
-                support_type=2 if mode == 3 else 1,
-                position=try_position,
+                support_type=support_type,
+                position=unit.position,
                 action=2,
-                unit_id=try_change.unit_id,
+                unit_id=unit.unit_id,
             )
-            result += (
-                f"成功终止{fromid(try_change.unit_id // 100).name}的{mode_str}支援\n"
+            return f"成功终止{fromid(unit.unit_id // 100).name}的{mode_str}支援\n"
+
+        if position is None:
+            # 没点名坑位：先填空位，两个都满了才下掉挂得最久的那个
+            occupied_positions = {unit.position for unit in target_support}
+            free = [p for p in positions(mode) if p not in occupied_positions]
+            if free:
+                try_position = free[0]
+            else:
+                available_change = [
+                    x
+                    for x in target_support
+                    if time.time() - x.support_start_time > 1800
+                ]
+                if not available_change:  # 若无法终止原支援，程序终止
+                    return f"{mode_str}当前已挂满且均不足30分钟，无法结束支援"
+                # 若两个都可终止，终止挂的时间较早的那个
+                try_change = min(available_change, key=lambda x: x.support_start_time)
+                try_position = try_change.position
+                result += await end_support(try_change)
+        else:
+            # 点名第几位：空着就放，占着就先结束那位（同样受 30 分钟限制）
+            try_position = position
+            occupied = next(
+                (unit for unit in target_support if unit.position == position),
+                None,
             )
+            if occupied:
+                hung = time.time() - occupied.support_start_time
+                if hung <= 1800:
+                    wait = int(1800 - hung) // 60 + 1
+                    return (
+                        f"{mode_str}第{slot_index(mode, position)}位正挂着"
+                        f"{fromid(occupied.unit_id // 100).name}，"
+                        f"不足30分钟不能结束（还要等{wait}分钟），"
+                        f"可以换另一位或不指定坑位"
+                    )
+                result += await end_support(occupied)
 
         await client.change_support_unit(
-            support_type=2 if mode == 3 else 1,
+            support_type=support_type,
             position=try_position,
             action=1,
             unit_id=unit_id,
         )
-        result += f"成功将{support_unit_name}挂上{mode_str}支援\n"
-
-        apply_cb_ex_equips([unit_info], player_info.user_ex_equip)
-        unit_info = parse_unit_data(unit_info)
-        unit_info["support_position"] = try_position
-        unit_info["user_id"] = account.user_id
-        unit_info["pcrid"] = account.viewer_id
-        unit_info["name"] = account.name
-        unit_info["love_level"] = next(
-            (
-                love.love_level
-                for love in player_info.user_chara_info
-                if love.chara_id == support_unit_id
-            ),
-            0,
+        changed = True
+        result += (
+            f"成功将{support_unit_name}挂上{mode_str}支援"
+            f"（第{slot_index(mode, try_position)}位）\n"
         )
-        if include_image:
-            result += MessageSegment.image(
-                pic2b64(await generate_box_img([PlayerUnit(**unit_info)]))
+
+        # 本地缓存跟着改一行，否则【我的助战】还停在刷新前的样子
+        if user_id is not None:
+            try:
+                await pcr_sqla.set_support_position(
+                    user_id,
+                    account.viewer_id,
+                    cache_slot(mode, try_position),
+                    support_unit_id,
+                )
+            except Exception:
+                logger.exception("回写支援位缓存失败（不影响这次换支援）")
+
+        # 下面都是「确认图」的收尾工作：支援已经改成功了，画不出来也只能少张图，
+        # 不能让异常把结论翻成「更换失败」。
+        try:
+            apply_cb_ex_equips([unit_info], player_info.user_ex_equip)
+            unit_info = parse_unit_data(unit_info)
+            unit_info["support_position"] = try_position
+            unit_info["user_id"] = account.user_id
+            unit_info["pcrid"] = account.viewer_id
+            unit_info["name"] = account.name
+            unit_info["love_level"] = next(
+                (
+                    love.love_level
+                    for love in player_info.user_chara_info
+                    if love.chara_id == support_unit_id
+                ),
+                0,
             )
+            if include_image:
+                result += MessageSegment.image(
+                    pic2b64(await generate_box_img([PlayerUnit(**unit_info)]))
+                )
+        except Exception as e:
+            logger.exception("生成助战确认图失败")
+            result += f"（确认图生成失败：{e}）"
     except Exception as e:
         traceback.print_exc()
+        if changed:
+            # 上支援那一步已经成功了，别把后面的异常说成「更换失败」
+            return result + f"（后续处理出错：{e}）"
         return f"更换失败：{e}"
     return result
 

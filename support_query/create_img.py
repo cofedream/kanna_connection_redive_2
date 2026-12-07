@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw, ImageFont
 from dataclasses import dataclass
 
 import httpx
+from loguru import logger
 
 from ..database.models import PlayerUnit, SupportUnit
 from .support_cache import SLOT_COUNT, as_list, is_valid_position
@@ -120,6 +121,26 @@ def _chara_fromid(*args, **kwargs):
     return fromid(*args, **kwargs)
 
 
+async def load_unit_icon(info: Union[PlayerUnit, SupportUnit], size: int) -> Image.Image:
+    """角色头像；取不到就用本地占位图，绝不因为一张图把整条指令打断。
+
+    ``hoshino.Chara.get_icon`` 在没有本地缓存时会去 redive.estertion.win 下载，
+    超时（代理/网络不通）后它会回落到 ``icon_unit_100031.png``（未知角色占位），
+    而这张图并不一定在 res 里——直接 open 就是 FileNotFoundError，把已经成功的
+    换支援/查 box 整体判成失败。
+
+    这里只兜住「画不出来」这一层：素材从哪来是 bot 那边的事（hoshino 的
+    ``download_chara_icon``），插件不自己下载图片。
+    """
+    try:
+        res = await _chara_fromid(info.unit_id).get_icon(info.rarity)
+        image = Image.open(res.path).convert("RGBA")
+    except Exception as e:
+        logger.warning(f"角色 {getattr(info, 'unit_id', '?')} 头像不可用，改用占位图：{e}")
+        image = Image.open(res_path / "unknown.png").convert("RGBA")
+    return image.resize((size, size), Image.LANCZOS)
+
+
 async def draw_unit_img(
     info: Union[PlayerUnit, SupportUnit],
     font: ImageFont.ImageFont,
@@ -130,12 +151,7 @@ async def draw_unit_img(
 
     im = Image.open(res_path / "pcr_unit.png").convert("RGBA")
 
-    icon = (
-        (await _chara_fromid(info.unit_id).get_icon(info.rarity))
-        .open()
-        .convert("RGBA")
-        .resize((icon_size, icon_size), Image.LANCZOS)
-    )
+    icon = await load_unit_icon(info, icon_size)
 
     im.paste(icon, (220, 71), mask=icon)
     await draw_star(im, info.battle_rarity, info.rarity, 25, 195, 200)
@@ -421,17 +437,8 @@ def build_support_cards(data, name_of=None) -> List[SupportSlotCard]:
 
 
 async def _avatar_thumb(unit, size: int = _AVATAR_SIZE) -> Image.Image:
-    """头像；取不到就用灰块占位。"""
-    try:
-        chara = _chara_fromid(
-            getattr(unit, "unit_id", 0),
-            getattr(unit, "rarity", 0),
-            0,
-        )
-        icon = await chara.get_icon()
-        return icon.open().convert("RGBA").resize((size, size), Image.LANCZOS)
-    except Exception:
-        return Image.new("RGBA", (size, size), (214, 217, 222, 255))
+    """头像；和 box 图走同一条兜底链路，取不到就用占位图。"""
+    return await load_unit_icon(unit, size)
 
 
 def _fit_text(text: str, font, max_width: float) -> str:

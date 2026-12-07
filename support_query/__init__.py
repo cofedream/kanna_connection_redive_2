@@ -15,6 +15,7 @@ from .util import (
     str2mode,
     change_support_unit,
 )
+from .support_slot import COMMAND_PATTERN, game_position, slot_error
 from ..util.tools import name2id
 from ..util.decorator import check_account_qqid, reject_at_others
 from ..database.dal import pcr_sqla
@@ -33,10 +34,14 @@ help_text = """
 【box查询 + 角色名字】（只查自己；角色名输入【所有】则都查）
 【公会box查询 + 角色名字】查询自己游戏内公会成员的box，不支持【所有】（需先绑号）
 【刷新助战缓存】会顶号，请注意，机器人自动上号记录公会助战
+　同时会刷新你自己的助战缓存，【我的助战】立刻跟着更新
 【精准助战 + 角色名字】（别名【精确助战】；角色名输入【所有】则都查）
-【上/挂 + X支援 + 角色名字】换自己的助战
+【上/挂 + X支援（或 X助战） + 角色名字】换自己的助战
 　X 可为：公会战/会战/公会/工会战/工会/地下城/露娜塔/关卡
 　例：【上公会战支援 环奈】【挂地下城支援 环奈】
+　支援/助战后面可加 1 或 2 指定坑位，例：【上公会战支援2 环奈】
+　不写数字时先填空位；两个都满了会下掉挂得最久的那个
+　（挂了不足 30 分钟的支援不能结束，指定到那种坑位会被拒绝）
 【我的助战】查看自己的助战（不要带参数；没有缓存时先发【刷新box缓存】）
 【公会深域查询】查询自己游戏内公会成员的深域进度，输出表格图（需先绑号）
 　表头为 排名/昵称/骑士等级/火深域～暗深域，深域写成「阶段-层」
@@ -159,7 +164,27 @@ async def create_support_cache(
         logger.exception("写入助战缓存失败")
         await bot.send(ev, f"刷新失败：{e}")
         return
-    await bot.send(ev, "刷新成功")
+
+    # 顺手把本人的 BOX / 支援位也刷一遍：这份数据本来就在手上（同一次 load_index），
+    # 不会多上一次号。不加这一步的话，用户刷完【刷新助战缓存】去看【我的助战】还是
+    # 老图——因为【我的助战】读的是 playerunit，只有【刷新box缓存】会写它。
+    try:
+        support_count = await save_player_units(
+            self_support.unit_list,
+            self_support.user_chara_info,
+            self_support.user_ex_equip,
+            qq_id,
+            self_support.user_info.user_name,
+            self_support.user_info.viewer_id,
+            friend_support_list=self_support.friend_support_units,
+            support_list=self_support.dispatch_units,
+        )
+        auto_refresher.mark_refreshed(qq_id, self_support.user_info.viewer_id)
+    except Exception as e:
+        logger.exception("顺带刷新本人 BOX 失败")
+        await bot.send(ev, f"公会助战已刷新，但更新你自己的助战缓存失败：{e}")
+        return
+    await bot.send(ev, f"刷新成功（含你自己的 {support_count} 个支援位）")
 
 
 @sv.on_prefix("box查询")
@@ -217,25 +242,43 @@ async def query_support_box(bot: HoshinoBot, ev: CQEvent):
 
 
 @sv.on_rex(
-    r"^(上|挂)(地下城|公会|公会战|会战|工会战|工会|露娜|露娜塔|关卡)支援 ?(\S+)$"
+    # 帮助里写的是「X支援」，但大家口头都说「X助战」，两种都收；
+    # 数字紧跟在支援/助战后面（上公会战支援2 环奈）是可选的坑位：不写就按旧
+    # 逻辑（先填空位、满了下挂得最久的），写了就只动那一位。
+    COMMAND_PATTERN
 )
 @reject_at_others
 @check_account_qqid
 async def change_player_support_unit(bot, ev, account: Account, qq_id: int):
     info: re.Match = ev["match"]
     mode = str2mode[info[2][:2]]
-    ids, msg = name2id(info[3])
+    slot = int(info[3]) if info[3] else None
+    if error := slot_error(slot):
+        await bot.send(ev, error)
+        return
+    ids, msg = name2id(info[4])
     if msg:
         await bot.send(ev, msg)
         return
     if not ids or ids[0] == -1:
-        await bot.send(ev, "请指定一个角色，例如【上公会战支援 环奈】")
+        await bot.send(
+            ev, "请指定一个角色，例如【上公会战支援 环奈】【上公会战支援2 环奈】"
+        )
         return
     if len(ids) > 1:
         await bot.send(ev, "只能输入一个角色")
         return
     try:
-        await bot.send(ev, await change_support_unit(account, ids[0], mode))
+        await bot.send(
+            ev,
+            await change_support_unit(
+                account,
+                ids[0],
+                mode,
+                position=game_position(mode, slot) if slot else None,
+                user_id=qq_id,
+            ),
+        )
     except Exception as e:
         logger.exception("更换支援失败")
         await bot.send(ev, f"更换失败：{e}")

@@ -72,5 +72,54 @@ class PlayerUnitScopeTests(DalTestCase):
         )
 
 
+class SupportPositionTests(DalTestCase):
+    """【上支援】成功后回写的那个坑位：换人时原来那位要清掉。"""
+
+    def row(self, unit_id, pcrid, position):
+        item = unit(unit_id, pcrid)
+        item.support_position = position
+        return item
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.sqla.refresh_player_units(
+            [
+                self.row(1001, 111, 1),  # 关卡 1
+                self.row(1002, 111, 3),  # 地下城 1
+                self.row(1003, 111, 0),  # 只是 box 里的角色
+            ],
+            100,
+            111,
+        )
+        await self.sqla.refresh_player_units([self.row(2001, 222, 1)], 100, 222)
+
+    async def positions(self, pcrid):
+        rows = await self.sqla.get_player_units(100, pcrid=pcrid)
+        return {item.unit_id: item.support_position for item in rows}
+
+    async def test_move_into_empty_slot(self):
+        await self.sqla.set_support_position(100, 111, 5, 1003)
+        self.assertEqual((await self.positions(111))[1003], 5)
+
+    async def test_replace_clears_previous_occupant(self):
+        """往里塞人时原来那位要变成 0，否则【我的助战】会同时挂两个。"""
+        await self.sqla.set_support_position(100, 111, 3, 1003)
+        positions = await self.positions(111)
+        self.assertEqual(positions[1003], 3)
+        self.assertEqual(positions[1002], 0)
+
+    async def test_other_viewer_untouched(self):
+        await self.sqla.set_support_position(100, 111, 1, 1003)
+        self.assertEqual((await self.positions(222))[2001], 1)
+        self.assertEqual((await self.positions(111))[1001], 0)
+
+    async def test_missing_unit_row_only_clears_slot(self):
+        """目标角色不在缓存里时：宁可这一位空着，也不能继续显示原来那位。"""
+        await self.sqla.set_support_position(100, 111, 1, 9999)
+        positions = await self.positions(111)
+        self.assertEqual(positions[1001], 0)
+        self.assertEqual(positions[1002], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

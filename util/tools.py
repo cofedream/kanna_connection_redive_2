@@ -1,6 +1,5 @@
 import contextlib
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple, Union
 
@@ -10,6 +9,7 @@ from hoshino.util import filt_message
 from nonebot import get_bot
 from PIL import ImageFont
 from ...multicq_send import group_send
+from .chara_name import resolve_name
 
 
 def get_qid(ev: CQEvent) -> Tuple[int, bool]:
@@ -93,22 +93,20 @@ async def anywhere_send(
 
 
 def name2id(name: str) -> Tuple[List[int], str]:
-    if name == "所有":
-        return [-1], ""
-    units, unknown = chara.roster.parse_team(re.sub(r"[?？，,_]", "", name))
-    if unknown:
-        _, name, score = chara.guess_id(unknown)
-        if score < 70 and not units:
-            unknown = filt_message(unknown)
-            return (
-                [],
-                (
-                    f'无法识别"{unknown}"'
-                    if score < 70
-                    else f'无法识别"{unknown}" 您说的有{score}%可能是{name}'
-                ),
-            )
-    return units, ""
+    """角色名 → id 列表；``msg`` 非空时调用方**不要动手**，直接回这句话。
+
+    判定规则在 ``util/chara_name.py``。以前这里是「只要 parse_team 认出一个
+    角色就算成功」，于是【上公会战支援 露易丝玛丽】会退化成单字角色「露」——
+    ``露`` 本身就是合法别名，残留的 ``易丝玛丽`` 被静默丢弃，用户只看到一句
+    「露 已挂上支援」。
+    """
+    return resolve_name(
+        name,
+        parse_team=chara.roster.parse_team,
+        guess_id=chara.guess_id,
+        id2name=lambda unit_id: chara.fromid(unit_id).name,
+        sanitize=filt_message,
+    )
 
 
 def daoflag2str(flag: int) -> str:

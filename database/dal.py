@@ -409,6 +409,29 @@ class SQALA:
         """该 QQ 所有账号的支援位缓存，用于「默认账号没缓存」时回退展示。"""
         return await self.get_player_support_units(user_id, pcrid=None)
 
+    async def set_support_position(
+        self, user_id: int, pcrid: int, slot: int, unit_id: int
+    ):
+        """就地改一个支援位，不用整份 BOX 重刷。
+
+        【上/挂 X支援】挂成功后调它，让缓存立刻和游戏里一致：目标角色挪到
+        ``slot``，原来占着这一位的角色清成 0（非支援位）。``unit_id`` 是角色
+        id（不含星级，与 ``PlayerUnit.unit_id`` 同口径）。
+        """
+        async with self.async_session() as session:
+            async with session.begin():
+                mine = (PlayerUnit.user_id == user_id, PlayerUnit.pcrid == pcrid)
+                await session.execute(
+                    update(PlayerUnit)
+                    .where(*mine, PlayerUnit.support_position == slot)
+                    .values(support_position=0)
+                )
+                await session.execute(
+                    update(PlayerUnit)
+                    .where(*mine, PlayerUnit.unit_id == unit_id)
+                    .values(support_position=slot)
+                )
+
     async def get_box_cache_owners(self) -> List[int]:
         """有 BOX 缓存的 QQ 列表。
 
