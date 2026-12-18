@@ -26,3 +26,6 @@ token.json
 .aider.chat.history.md
 .aider.input.history
 .aider.llm.history
+
+# 图片测试生成的预览图（跑测试时写入，便于人工查看效果）
+tests/output/

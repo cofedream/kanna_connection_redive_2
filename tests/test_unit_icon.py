@@ -135,7 +135,7 @@ class ExEquipmentIconTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(image.size, (118, 118))
         self.assertEqual(image.mode, "RGBA")
 
-    async def test_falls_back_to_legacy_local_cache(self):
+    async def test_falls_back_to_placeholder_when_pcr_data_unavailable(self):
         async def fake_fetch(equipment_id):
             self.calls.append(equipment_id)
             return None

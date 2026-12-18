@@ -20,6 +20,17 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+#: 图片测试的渲染结果统一落盘到这里，跑完测试可以直接打开看效果（目录已 gitignore）。
+TEST_OUTPUT_DIR = ROOT / "tests" / "output"
+#: 渲染测试用的真实图标素材（从旧缓存 / pcr-data 缓存整理进测试目录，不参与运行时）。
+FIXTURE_DIR = ROOT / "tests" / "fixtures"
+
+
+def _save_preview(image, name: str) -> Path:
+    TEST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = TEST_OUTPUT_DIR / name
+    image.save(path)
+    return path
 
 
 def _load(name, path):
@@ -379,6 +390,7 @@ class SupportCardsRenderTests(unittest.TestCase):
 
     def test_renders_when_all_slots_filled(self):
         image = self.render([self.row(p) for p in range(1, 7)])
+        _save_preview(image, "support_cards_all.png")
         self.assertGreater(image.width, 0)
         self.assertGreater(image.height, 0)
         # 有内容的图不是纯色：至少要有第一组列头底色
@@ -387,6 +399,7 @@ class SupportCardsRenderTests(unittest.TestCase):
 
     def test_renders_when_no_rows(self):
         image = self.render([])
+        _save_preview(image, "support_cards_empty.png")
         self.assertGreater(image.height, 0)
 
     def test_renders_when_avatar_missing(self):
@@ -418,23 +431,49 @@ class BoxDetailRenderTests(unittest.TestCase):
     def setUp(self):
         if not HAS_PIL:
             self.skipTest("需要 Pillow")
+        from PIL import Image as PILImage
+
         self.create_img = _load_create_img()
+        # 渲染用例不联网：从 tests/fixtures 读真实图标素材，方便直接看渲染效果
+        self._orig_fetch_equipment = self.create_img._fetch_equipment_icon
+        self._orig_fetch_ex = self.create_img._fetch_ex_equip_icon
+
+        def load_fixture(folder, equipment_id):
+            path = FIXTURE_DIR / folder / f"{int(equipment_id)}.png"
+            if not path.exists():
+                return None
+            return PILImage.open(path).convert("RGBA")
+
+        async def fixture_equipment(equipment_id):
+            return load_fixture("equipment", equipment_id)
+
+        async def fixture_ex(equipment_id):
+            return load_fixture("ex_equipment", equipment_id)
+
+        self.create_img._fetch_equipment_icon = fixture_equipment
+        self.create_img._fetch_ex_equip_icon = fixture_ex
+
+    def tearDown(self):
+        if not HAS_PIL:
+            return
+        self.create_img._fetch_equipment_icon = self._orig_fetch_equipment
+        self.create_img._fetch_ex_equip_icon = self._orig_fetch_ex
 
     def info(self, **kwargs):
         base = dict(
             unit_id=1043, name="测试角色", rarity=5, battle_rarity=5,
             level=200, rank=24, unique_level=30, unique_level2=-1,
             love_level=12, union_burst=200, main_1=200, main_2=200, ex=200,
-            equip_1="1", equip_2="1", equip_3="1",
-            equip_4="1", equip_5="1", equip_6="1",
-            equip_id_1=101001, equip_id_2=101002, equip_id_3=101003,
-            equip_id_4=101004, equip_id_5=101005, equip_id_6=101006,
+            equip_1="3", equip_2="5", equip_3="2",
+            equip_4="4", equip_5="1", equip_6="2",
+            equip_id_1=10022038, equip_id_2=10022039, equip_id_3=10061038,
+            equip_id_4=10061039, equip_id_5=10022038, equip_id_6=10022039,
             ex_equip_1=4101251, ex_equip_1_level=2,
-            ex_equip_2=0, ex_equip_2_level=0,
-            ex_equip_3=0, ex_equip_3_level=0,
-            cb_ex_equip_1=4101351, cb_ex_equip_1_level=4,
-            cb_ex_equip_2=0, cb_ex_equip_2_level=0,
-            cb_ex_equip_3=0, cb_ex_equip_3_level=0,
+            ex_equip_2=4101351, ex_equip_2_level=4,
+            ex_equip_3=4102351, ex_equip_3_level=5,
+            cb_ex_equip_1=4103351, cb_ex_equip_1_level=3,
+            cb_ex_equip_2=4201351, cb_ex_equip_2_level=5,
+            cb_ex_equip_3=4301351, cb_ex_equip_3_level=4,
         )
         base.update(kwargs)
         return types.SimpleNamespace(**base)
@@ -444,6 +483,7 @@ class BoxDetailRenderTests(unittest.TestCase):
 
     def test_renders_card_with_both_ex_rows(self):
         image = self.render([self.info()])
+        _save_preview(image, "box_detail_single.png")
         self.assertEqual(
             image.size,
             (self.create_img.IMAGE_WIDTH, self.create_img.IMAGE_HEIGHT),
@@ -455,6 +495,7 @@ class BoxDetailRenderTests(unittest.TestCase):
 
     def test_renders_grid_for_multiple_units(self):
         image = self.render([self.info(unit_id=1043), self.info(unit_id=1053)])
+        _save_preview(image, "box_detail_grid.png")
         self.assertEqual(image.width, self.create_img.IMAGE_WIDTH)
         self.assertEqual(image.height, self.create_img.IMAGE_HEIGHT * 2)
 
@@ -464,24 +505,27 @@ class BoxDetailRenderTests(unittest.TestCase):
 
     def test_missing_fields_do_not_raise(self):
         image = self.render([types.SimpleNamespace(unit_id=1043, rarity=5)])
+        _save_preview(image, "box_detail_missing_fields.png")
         self.assertGreater(image.height, 0)
 
     def test_equipment_icons_are_fetched_from_pcr_data_hook(self):
-        from PIL import Image as PILImage
-
         calls = []
         original = self.create_img._fetch_equipment_icon
 
-        async def fake_fetch(equipment_id):
+        async def recording_fetch(equipment_id):
             calls.append(equipment_id)
-            return PILImage.new("RGBA", (64, 64), (30, 60, 90, 255))
+            return await original(equipment_id)
 
-        self.create_img._fetch_equipment_icon = fake_fetch
+        self.create_img._fetch_equipment_icon = recording_fetch
         try:
             image = self.render([self.info()])
         finally:
             self.create_img._fetch_equipment_icon = original
-        self.assertEqual(calls, [101001, 101002, 101003, 101004, 101005, 101006])
+        _save_preview(image, "box_detail_equipment_icons.png")
+        self.assertEqual(
+            calls,
+            [10022038, 10022039, 10061038, 10061039, 10022038, 10022039],
+        )
         self.assertGreater(image.height, 0)
 
 

@@ -333,6 +333,10 @@ pip install -e /path/to/pcr-account
 测试覆盖账号/BOX 缓存、合刀计算、监控登记等纯逻辑；涉及账号的集成测试请直接复用
 pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 
+图片相关测试（`test_my_support_command.py` 里的详情卡 /【我的助战】渲染用例）会把
+渲染结果写到 `tests/output/`（已 gitignore），跑完测试可以直接打开对应 PNG 查看效果；
+测试用的图标素材放在 `tests/fixtures/`，不参与运行时加载。
+
 ---
 
 ## 📝 更新日志
@@ -341,7 +345,8 @@ pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 | ----- | -------- |
 | 1.0.0 | 好的开始 |
 | 未发布 | 【box查询】【精准助战】【公会box查询】详情图改为与【我的助战】同款自绘卡片，不再依赖 `pcr_unit.png` 底图；同时解析并展示「通常 EX」与「团队战 EX」两排各 3 件（含强化星级），【我的助战】列内也分两行显示；旧库启动时自动补列，需重新【刷新box缓存】/【刷新助战缓存】一次才能看到通常 EX |
-| 未发布 | Ex 装备图标改从 pcr-data 插件获取（`pcr_data.get_ready_service().get_ex_equip_icon()`），移除 pcredivewiki 下载逻辑；未安装/获取失败时回退旧的本地 `ex_equipment/` 缓存与占位图 |
+| 未发布 | Ex 装备图标改从 pcr-data 插件获取（`pcr_data.get_ready_service().get_ex_equip_icon()`），移除 pcredivewiki 下载逻辑；未安装/获取失败时使用占位图 |
+| 未发布 | 运行时不再从仓库内 `resource/img/support_query/ex_equipment/` 读旧图标缓存，图标统一由 pcr-data 提供；原来的旧 EX 图标移到 `tests/fixtures/` 作为渲染测试素材（另补 4 张普通装备图标），不再放在运行时资源目录 |
 | 未发布 | 【box查询】等详情图的普通装备从「强化数字」改为装备图标：解析 `equip_slot.id` 存入 `equip_id_1..6`（旧库启动自动补列），通过 pcr-data 的 `get_equipment_icon()` 取图标并在下方保留强化星级；旧缓存或没有装备 ID 的数据仍退回原来的文字显示，需重新【刷新box缓存】一次才能看到图标 |
 | 未发布 | 账号、绑定指令与游戏登录迁移到 pcr-account；kanna 只保留会战/竞技场/BOX 等业务表与监控状态 |
 | 未发布 | README 与帮助文本对齐实现：补齐 清空申请、帮助/超管维护指令；修正排行榜上限、查ID参数、已移除的 boss状态 等描述 |

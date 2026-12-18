@@ -111,14 +111,6 @@ async def get_ex_equipment_img(equipment_id, size) -> Image.Image:
     image = None
     if equipment_id:
         image = await _fetch_ex_equip_icon(int(equipment_id))
-        if image is None:
-            # 兼容旧的本地图标缓存（仓库里已有的 16 张旧图标）；不再请求任何 wiki。
-            legacy_path = res_path / "ex_equipment" / f"{equipment_id}.png"
-            if legacy_path.exists():
-                try:
-                    image = Image.open(legacy_path)
-                except Exception as e:
-                    logger.warning(f"读取本地 EX 装备 {equipment_id} 图标失败：{e}")
     if image is None:
         image = Image.open(res_path / "unknown.png")
 
