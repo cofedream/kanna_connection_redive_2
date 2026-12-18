@@ -7,8 +7,8 @@
 pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0
 
 # 游戏数据库、资源清单与图标（含 Ex 装备图标）。
-# 与 Hoshino 进程里其他插件共用同一份安装，固定发布 tag。
-pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0
+# 与 Hoshino 进程里其他插件共用同一份安装，固定发布 tag；与 autopcr 保持一致。
+pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.2.0
 
 # kanna 自己的业务库（resource/data/data.db）
 SQLAlchemy>=2.0,<2.1
