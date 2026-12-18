@@ -29,13 +29,15 @@
 出刀监控、竞技场、BOX/助战查询都通过它的进程级单例拿同一个已登录客户端，
 不会为同一个账号重复登录。
 
-安装（在 HoshinoBot 的 venv 里，用仓库地址，不要写本地相对路径）：
+安装（在 HoshinoBot 的 venv 里，用仓库地址并按 tag 固定版本，不要写本地相对路径）：
 
 ```bash
 cd /path/to/HoshinoBot
 .venv/bin/pip install \
-  "pcr-account @ git+https://github.com/cofedream/pcr-account.git@main"
+  "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0"
 ```
+
+`requirements.txt` 里同样固定在 `v0.2.0`；升级时把 tag 改成新版本再重新执行 `pip install`。
 
 本地需要改 pcr-account 时再用 editable 覆盖（指向同一个 checkout，避免两份单例）：
 
@@ -54,13 +56,15 @@ MODULES_ON = {
 ```
 
 `pcr-account` 的插件目录可以 clone/symlink 成 `hoshino/modules/pcr-account`。
-kanna 在 import 阶段就会 `from pcr_account import ...`，所以 **必须 pip 安装**，
-不能只依赖 pcr-account 插件壳在 import 时注入 `sys.path`（插件按名字排序，
-kanna 会先加载）。
+kanna 在 import 阶段就会 `from pcr_account import ...`，所以 **必须 pip 安装**：
+pcr-account 0.2.0 的插件壳不再把 `lib/` 注入 `sys.path`，壳和 kanna 都只 import
+venv 里按 tag 安装好的那一份。
 
 ### 数据目录与旧账号迁移
 
-- 账号库默认在 `pcr-account/data/pcr_account.db`，可以用 `PCR_ACCOUNT_DATA_DIR` 覆盖；
+- 账号库默认在 `~/.pcr_account`；多个插件共享时必须在部署环境统一设置
+  `PCR_ACCOUNT_DATA_DIR`（例如指向 `pcr-account/data`，pcr-account 0.2.0 的插件壳
+  不再在 import 时自动注入该变量）；
 - kanna 的业务库仍然是 `kanna_connection_redive_2/resource/data/data.db`
   （会战记录、BOX、助战等），两边不要混用；
 - 升级时让 pcr-account 在首次启动时导入 kanna 旧库里的 `account` / `refreshaccount`：
@@ -263,12 +267,12 @@ kanna 会先加载）。
 
 2. **安装 pcr-account**
 
-   在 HoshinoBot 的 venv 里安装（用仓库地址，不要写本地相对路径）：
+   在 HoshinoBot 的 venv 里安装（用仓库地址并按 tag 固定版本，不要写本地相对路径）：
 
    ```bash
    cd /path/to/HoshinoBot
    .venv/bin/pip install \
-     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@main"
+     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0"
    ```
 
    本地开发 pcr-account 时改用 `pip install -e /path/to/pcr-account`。
