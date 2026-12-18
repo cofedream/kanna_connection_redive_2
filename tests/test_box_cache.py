@@ -121,5 +121,44 @@ class SupportPositionTests(DalTestCase):
         self.assertEqual(positions[1002], 3)
 
 
+class MigrationTests(unittest.IsolatedAsyncioTestCase):
+    """旧库没有通常 EX 列时，create_all 启动迁移要能补上。"""
+
+    async def asyncSetUp(self):
+        import sqlite3
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmpdir.name) / "old.db")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "CREATE TABLE playerunit (id INTEGER PRIMARY KEY, user_id INTEGER,"
+            " pcrid INTEGER, unit_id INTEGER)"
+        )
+        conn.execute(
+            "CREATE TABLE supportunit (id INTEGER PRIMARY KEY, group_id INTEGER,"
+            " unit_id INTEGER)"
+        )
+        conn.commit()
+        conn.close()
+        self.sqla = SQALA(self.db_path)
+
+    async def asyncTearDown(self):
+        await self.sqla.engine.dispose()
+        self.tmpdir.cleanup()
+
+    async def test_create_all_adds_normal_ex_columns(self):
+        await self.sqla.create_all()
+        async with self.sqla.engine.begin() as conn:
+            for table in ("playerunit", "supportunit"):
+                result = await conn.exec_driver_sql(f"PRAGMA table_info({table})")
+                columns = {row[1] for row in result.fetchall()}
+                for name in (
+                    "equip_id_1", "equip_id_2", "equip_id_3",
+                    "equip_id_4", "equip_id_5", "equip_id_6",
+                    "ex_equip_1", "ex_equip_2", "ex_equip_3",
+                    "ex_equip_1_level", "ex_equip_2_level", "ex_equip_3_level",
+                ):
+                    self.assertIn(name, columns)
+
+
 if __name__ == "__main__":
     unittest.main()

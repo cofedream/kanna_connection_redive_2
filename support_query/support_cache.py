@@ -143,6 +143,12 @@ def equip_slots(unit_data) -> List[Any]:
     return slots + [None] * (6 - len(slots))
 
 
+def ex_equip_slots(unit_data) -> List[Any]:
+    """通常 ex 装备只有 3 个坑，缺的当没装备。"""
+    slots = as_list(getattr(unit_data, "ex_equip_slot", None))[:3]
+    return slots + [None] * (3 - len(slots))
+
+
 def cb_ex_equip_slots(unit_data) -> List[Any]:
     """会战 ex 装备只有 3 个坑，缺的当没装备。"""
     slots = as_list(getattr(unit_data, "cb_ex_equip_slot", None))[:3]
@@ -249,8 +255,17 @@ def parse_unit_data(unit_data) -> dict:
         "unique_level2": -1,
         "level": int(getattr(unit_data, "unit_level", 0) or 0),
         "rank": int(getattr(unit_data, "promotion_level", 0) or 0),
-        **{f"cb_ex_equip_{i}": 0 for i in range(1, 3 + 1)},
-        **{f"cb_ex_equip_{i}_level": 0 for i in range(1, 3 + 1)},
+        **{f"equip_id_{i}": 0 for i in range(1, 7)},
+        **{
+            f"{prefix}_{i}": 0
+            for prefix in ("ex_equip", "cb_ex_equip")
+            for i in range(1, 3 + 1)
+        },
+        **{
+            f"{prefix}_{i}_level": 0
+            for prefix in ("ex_equip", "cb_ex_equip")
+            for i in range(1, 3 + 1)
+        },
     }
 
     unique_slots = as_list(getattr(unit_data, "unique_equip_slot", None))
@@ -266,28 +281,35 @@ def parse_unit_data(unit_data) -> dict:
                 slot_num=2,
             )
 
-    for equip_id, slot in enumerate(equip_slots(unit_data)):
-        unit_info[f"equip_{equip_id + 1}"] = (
+    for index, slot in enumerate(equip_slots(unit_data)):
+        unit_info[f"equip_{index + 1}"] = (
             equip_exp2star(slot.is_slot, slot.enhancement_pt, unit_info["rank"])
             if slot is not None
             else "未装备"
         )
+        if slot is not None:
+            unit_info[f"equip_id_{index + 1}"] = int(
+                getattr(slot, "id", 0) or 0
+            )
 
     unit_info["union_burst"] = _skill_level(getattr(unit_data, "union_burst", None), 0)
     unit_info["main_1"] = _skill_level(getattr(unit_data, "main_skill", None), 0)
     unit_info["main_2"] = _skill_level(getattr(unit_data, "main_skill", None), 1)
     unit_info["ex"] = _skill_level(getattr(unit_data, "ex_skill", None), 0)
 
-    for index, ex_equip in enumerate(cb_ex_equip_slots(unit_data), 1):
-        if ex_equip is None:
-            continue
-        unit_info[f"cb_ex_equip_{index}"] = int(
-            getattr(ex_equip, "ex_equipment_id", 0) or 0
-        )
-        unit_info[f"cb_ex_equip_{index}_level"] = ex_equip_exp2star(
-            getattr(ex_equip, "enhancement_pt", 0) or 0,
-            unit_info[f"cb_ex_equip_{index}"],
-        )
+    for prefix, slots in (
+        ("ex_equip", ex_equip_slots(unit_data)),
+        ("cb_ex_equip", cb_ex_equip_slots(unit_data)),
+    ):
+        for index, ex_equip in enumerate(slots, 1):
+            if ex_equip is None:
+                continue
+            equipment_id = int(getattr(ex_equip, "ex_equipment_id", 0) or 0)
+            unit_info[f"{prefix}_{index}"] = equipment_id
+            unit_info[f"{prefix}_{index}_level"] = ex_equip_exp2star(
+                getattr(ex_equip, "enhancement_pt", 0) or 0,
+                equipment_id,
+            )
     return unit_info
 
 

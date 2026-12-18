@@ -111,5 +111,58 @@ class LoadUnitIconTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(icon.size, (32, 32))
 
 
+@unittest.skipUnless(HAS_PIL, "需要 Pillow")
+class ExEquipmentIconTests(unittest.IsolatedAsyncioTestCase):
+    """Ex 装备图标改从 pcr-data 拿；失败时才回退旧本地缓存/占位图。"""
+
+    def setUp(self):
+        self.original = create_img._fetch_ex_equip_icon
+        self.calls = []
+
+    def tearDown(self):
+        create_img._fetch_ex_equip_icon = self.original
+
+    async def test_uses_pcr_data_icon_when_available(self):
+        from PIL import Image
+
+        async def fake_fetch(equipment_id):
+            self.calls.append(equipment_id)
+            return Image.new("RGBA", (64, 64), (10, 20, 30, 255))
+
+        create_img._fetch_ex_equip_icon = fake_fetch
+        image = await create_img.get_ex_equipment_img(4109501, 118)
+        self.assertEqual(self.calls, [4109501])
+        self.assertEqual(image.size, (118, 118))
+        self.assertEqual(image.mode, "RGBA")
+
+    async def test_falls_back_to_legacy_local_cache(self):
+        async def fake_fetch(equipment_id):
+            self.calls.append(equipment_id)
+            return None
+
+        create_img._fetch_ex_equip_icon = fake_fetch
+        image = await create_img.get_ex_equipment_img(4101251, 118)
+        self.assertEqual(self.calls, [4101251])
+        self.assertEqual(image.size, (118, 118))
+
+    async def test_falls_back_to_placeholder_for_unknown_id(self):
+        async def fake_fetch(equipment_id):
+            return None
+
+        create_img._fetch_ex_equip_icon = fake_fetch
+        image = await create_img.get_ex_equipment_img(999999999, 118)
+        self.assertEqual(image.size, (118, 118))
+
+    async def test_missing_id_does_not_call_pcr_data(self):
+        async def fake_fetch(equipment_id):
+            self.calls.append(equipment_id)
+            return None
+
+        create_img._fetch_ex_equip_icon = fake_fetch
+        image = await create_img.get_ex_equipment_img(0, 118)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(image.size, (118, 118))
+
+
 if __name__ == "__main__":
     unittest.main()

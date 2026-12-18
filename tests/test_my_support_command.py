@@ -185,7 +185,11 @@ class SupportCardsLayoutTests(unittest.TestCase):
         return types.SimpleNamespace(
             unit_id=unit_id, level=level, rank=rank, support_position=position,
             name="玩家", union_burst=200, main_1=200, main_2=200,
-            ex=200, cb_ex_equip_1=140001, cb_ex_equip_1_level=4,
+            ex=200,
+            ex_equip_1=140003, ex_equip_1_level=2,
+            ex_equip_2=0, ex_equip_2_level=0,
+            ex_equip_3=0, ex_equip_3_level=0,
+            cb_ex_equip_1=140001, cb_ex_equip_1_level=4,
             cb_ex_equip_2=140002, cb_ex_equip_2_level=3, cb_ex_equip_3=0,
             cb_ex_equip_3_level=0,
         )
@@ -259,12 +263,14 @@ class SupportCardsLayoutTests(unittest.TestCase):
         entries = self.create_img.build_support_cards([self.row(1)])
         card = entries[0]
         self.assertEqual(card.skills, "技能 200/200/200/200")
+        self.assertEqual(card.ex_normal, "2/0/0")
         self.assertEqual(card.ex, "4/3/0")
-        # 列内顺序：等级/rank、专武、EX、技能
-        self.assertEqual(card.lines()[:3], [
+        # 列内顺序：等级/rank、专武、通常EX、团队EX、技能
+        self.assertEqual(card.lines()[:4], [
             "等级 200 / Rank 24",
             "专武 无 / 无",
-            "EX 4/3/0",
+            "通常EX 2/0/0",
+            "团队EX 4/3/0",
         ])
         self.assertIn("技能 200/200/200/200", card.lines())
 
@@ -326,6 +332,14 @@ class FormatHelperTests(unittest.TestCase):
             cb_ex_equip_3=0, cb_ex_equip_3_level=0,
         )
         self.assertEqual(self.create_img.format_cb_ex_line(empty), "0/0/0")
+
+    def test_normal_ex_line(self):
+        unit = types.SimpleNamespace(
+            ex_equip_1=140003, ex_equip_1_level=2,
+            ex_equip_2=0, ex_equip_2_level=0,
+            ex_equip_3=0, ex_equip_3_level=0,
+        )
+        self.assertEqual(self.create_img.format_normal_ex_line(unit), "2/0/0")
 
     def test_unique_line(self):
         cases = [
@@ -396,6 +410,80 @@ class SupportCardsRenderTests(unittest.TestCase):
     def test_invalid_positions_do_not_raise(self):
         image = self.render([self.row(p) for p in (0, 7, None)])
         self.assertGreater(image.height, 0)
+
+
+class BoxDetailRenderTests(unittest.TestCase):
+    """box 详情卡改成自绘后：两组 EX 都要能画，缺头像/缺图标也不能崩。"""
+
+    def setUp(self):
+        if not HAS_PIL:
+            self.skipTest("需要 Pillow")
+        self.create_img = _load_create_img()
+
+    def info(self, **kwargs):
+        base = dict(
+            unit_id=1043, name="测试角色", rarity=5, battle_rarity=5,
+            level=200, rank=24, unique_level=30, unique_level2=-1,
+            love_level=12, union_burst=200, main_1=200, main_2=200, ex=200,
+            equip_1="1", equip_2="1", equip_3="1",
+            equip_4="1", equip_5="1", equip_6="1",
+            equip_id_1=101001, equip_id_2=101002, equip_id_3=101003,
+            equip_id_4=101004, equip_id_5=101005, equip_id_6=101006,
+            ex_equip_1=4101251, ex_equip_1_level=2,
+            ex_equip_2=0, ex_equip_2_level=0,
+            ex_equip_3=0, ex_equip_3_level=0,
+            cb_ex_equip_1=4101351, cb_ex_equip_1_level=4,
+            cb_ex_equip_2=0, cb_ex_equip_2_level=0,
+            cb_ex_equip_3=0, cb_ex_equip_3_level=0,
+        )
+        base.update(kwargs)
+        return types.SimpleNamespace(**base)
+
+    def render(self, infos):
+        return asyncio.run(self.create_img.generate_box_img(infos))
+
+    def test_renders_card_with_both_ex_rows(self):
+        image = self.render([self.info()])
+        self.assertEqual(
+            image.size,
+            (self.create_img.IMAGE_WIDTH, self.create_img.IMAGE_HEIGHT),
+        )
+        # 白色卡片底 + 浅灰面板都应出现（说明是自绘卡片而非旧底图）
+        colors = {color for _, color in image.convert("RGB").getcolors(maxcolors=100000)}
+        self.assertIn(self.create_img._UNIT_BG, colors)
+        self.assertIn(self.create_img._UNIT_PANEL, colors)
+
+    def test_renders_grid_for_multiple_units(self):
+        image = self.render([self.info(unit_id=1043), self.info(unit_id=1053)])
+        self.assertEqual(image.width, self.create_img.IMAGE_WIDTH)
+        self.assertEqual(image.height, self.create_img.IMAGE_HEIGHT * 2)
+
+    def test_empty_list_does_not_raise(self):
+        image = self.render([])
+        self.assertGreater(image.width, 0)
+
+    def test_missing_fields_do_not_raise(self):
+        image = self.render([types.SimpleNamespace(unit_id=1043, rarity=5)])
+        self.assertGreater(image.height, 0)
+
+    def test_equipment_icons_are_fetched_from_pcr_data_hook(self):
+        from PIL import Image as PILImage
+
+        calls = []
+        original = self.create_img._fetch_equipment_icon
+
+        async def fake_fetch(equipment_id):
+            calls.append(equipment_id)
+            return PILImage.new("RGBA", (64, 64), (30, 60, 90, 255))
+
+        self.create_img._fetch_equipment_icon = fake_fetch
+        try:
+            image = self.render([self.info()])
+        finally:
+            self.create_img._fetch_equipment_icon = original
+        self.assertEqual(calls, [101001, 101002, 101003, 101004, 101005, 101006])
+        self.assertGreater(image.height, 0)
+
 
 
 def _load_create_img():

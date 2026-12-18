@@ -28,6 +28,53 @@ def pcr_date(timeStamp: int) -> datetime:
     return now.replace(hour=5, minute=0, second=0, microsecond=0)  # 用5点做基准
 
 
+#: 后加的列（``keep_existing`` 的 create_all 不会改已有表，启动时补一次 ALTER）。
+_ADDED_COLUMNS = {
+    "playerunit": (
+        "equip_id_1",
+        "equip_id_2",
+        "equip_id_3",
+        "equip_id_4",
+        "equip_id_5",
+        "equip_id_6",
+        "ex_equip_1",
+        "ex_equip_2",
+        "ex_equip_3",
+        "ex_equip_1_level",
+        "ex_equip_2_level",
+        "ex_equip_3_level",
+    ),
+    "supportunit": (
+        "equip_id_1",
+        "equip_id_2",
+        "equip_id_3",
+        "equip_id_4",
+        "equip_id_5",
+        "equip_id_6",
+        "ex_equip_1",
+        "ex_equip_2",
+        "ex_equip_3",
+        "ex_equip_1_level",
+        "ex_equip_2_level",
+        "ex_equip_3_level",
+    ),
+}
+
+
+def _ensure_new_columns(sync_conn) -> None:
+    """给旧库补上后来新增的通常 EX 装备列；新库已经建好则什么都不做。"""
+    for table, columns in _ADDED_COLUMNS.items():
+        rows = sync_conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+        existing = {row[1] for row in rows}
+        if not existing:
+            continue
+        for column in columns:
+            if column not in existing:
+                sync_conn.exec_driver_sql(
+                    f'ALTER TABLE {table} ADD COLUMN "{column}" INTEGER DEFAULT 0'
+                )
+
+
 class SQALA:
     async def get_battle_entries(self, group_id):
         async with self.async_session() as session:
@@ -64,6 +111,7 @@ class SQALA:
     async def create_all(self):
         async with self.engine.begin() as conn:
             await conn.run_sync(DataBase.metadata.create_all)
+            await conn.run_sync(_ensure_new_columns)
 
     # 会战部分
     async def add_record(self, dao_list: List[RecordDao]):

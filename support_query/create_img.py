@@ -1,10 +1,8 @@
-from io import BytesIO
 import itertools
 from typing import List, Tuple, Union
 from PIL import Image, ImageDraw, ImageFont
 from dataclasses import dataclass
 
-import httpx
 from loguru import logger
 
 from ..database.models import PlayerUnit, SupportUnit
@@ -25,13 +23,6 @@ res_path = FilePath.img.value / "support_query"
 IMAGE_WIDTH = 593
 IMAGE_HEIGHT = 788
 
-star_list = [
-    Image.open(res_path / "16px-星星.png").convert("RGBA"),
-    Image.open(res_path / "16px-星星6.png").convert("RGBA"),
-    Image.open(res_path / "16px-星星蓝.png").convert("RGBA"),
-    Image.open(res_path / "16px-星星无.png").convert("RGBA"),
-]
-
 ex_star_list = [
     Image.open(res_path / "ex_star_white.png").convert("RGBA"),
     Image.open(res_path / "ex_star_grey.png").convert("RGBA"),
@@ -39,38 +30,28 @@ ex_star_list = [
     Image.open(res_path / "ex_star_red.png").convert("RGBA"),
 ]
 
+star_list = [
+    Image.open(res_path / "16px-星星.png").convert("RGBA"),
+    Image.open(res_path / "16px-星星6.png").convert("RGBA"),
+    Image.open(res_path / "16px-星星蓝.png").convert("RGBA"),
+    Image.open(res_path / "16px-星星无.png").convert("RGBA"),
+]
+
+# 详情卡片改成和【我的助战】一样的自绘风格：不再依赖 pcr_unit.png 底图。
+_UNIT_BG = (255, 255, 255)
+_UNIT_BORDER = (227, 231, 236)
+_UNIT_TEXT = (55, 55, 55)
+_UNIT_MUTED = (145, 145, 145)
+_UNIT_STAR = (196, 152, 28)
+_UNIT_PANEL = (245, 247, 250)
+_UNIT_GRID_BG = (240, 243, 247)
+_EX_ICON_SIZE = 118
+_EX_X = (40, 237, 435)
+
 
 def get_ex_equip_max_star(equipment_id: int) -> int:
     rank = equipment_id % 1000 // 100
     return rank + 2 if rank < 3 else 5
-
-
-@dataclass
-class TextImageInfo:
-    w: int
-    h: int
-    base_x: int
-    base_y: int
-    text: str
-
-
-async def draw_star(
-    im: Image.Image, battle_star: int, star: int, size: int, x: int, y: int
-):
-    start1 = star_list[0].resize((size, size), Image.LANCZOS)
-    if star == 6:
-        start2 = start1
-        start3 = star_list[1].resize((size * 12 // 10, size * 12 // 10), Image.LANCZOS)
-        im.paste(start3, (x + 6 * size, y - size // 10), mask=start3)
-    elif battle_star:
-        start2 = star_list[2].resize((size, size), Image.LANCZOS)
-    else:
-        start2 = star_list[3].resize((size, size), Image.LANCZOS)
-        battle_star = star
-
-    for i in range(1, 5 + 1):
-        draw_star = start1 if i <= battle_star else start2
-        im.paste(draw_star, (x + i * size, y), mask=draw_star)
 
 
 async def draw_ex_equip_star(
@@ -94,25 +75,85 @@ async def draw_ex_equip_star(
         im.paste(draw_star, (x + i * width, y), mask=draw_star)
 
 
-async def get_ex_equipment_img(equipment_id, size) -> Image.Image:
+_pcr_data_missing_warned = False
 
-    if not equipment_id:
+
+async def _get_pcr_data_service():
+    """取 pcr-data 进程级服务；未安装时只提示一次，避免每张图刷屏。"""
+    global _pcr_data_missing_warned
+    try:
+        from pcr_data import get_ready_service
+    except Exception as e:
+        if not _pcr_data_missing_warned:
+            logger.warning(f"未安装 pcr-data，装备图标将使用占位图：{e}")
+            _pcr_data_missing_warned = True
+        return None
+    try:
+        return await get_ready_service()
+    except Exception as e:
+        logger.warning(f"初始化 pcr-data 失败，装备图标将使用占位图：{e}")
+        return None
+
+
+async def _fetch_ex_equip_icon(equipment_id: int):
+    """从 pcr-data 插件取 Ex 装备图标；未安装或获取失败时返回 None。"""
+    service = await _get_pcr_data_service()
+    if service is None:
+        return None
+    try:
+        return await service.get_ex_equip_icon(equipment_id)
+    except Exception as e:
+        logger.warning(f"从 pcr-data 获取 EX 装备 {equipment_id} 图标失败：{e}")
+        return None
+
+
+async def get_ex_equipment_img(equipment_id, size) -> Image.Image:
+    image = None
+    if equipment_id:
+        image = await _fetch_ex_equip_icon(int(equipment_id))
+        if image is None:
+            # 兼容旧的本地图标缓存（仓库里已有的 16 张旧图标）；不再请求任何 wiki。
+            legacy_path = res_path / "ex_equipment" / f"{equipment_id}.png"
+            if legacy_path.exists():
+                try:
+                    image = Image.open(legacy_path)
+                except Exception as e:
+                    logger.warning(f"读取本地 EX 装备 {equipment_id} 图标失败：{e}")
+    if image is None:
         image = Image.open(res_path / "unknown.png")
 
-    else:
-        path = res_path / "ex_equipment" / f"{equipment_id}.png"
-        if path.exists():
-            image = Image.open(path)
-        else:
-            async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"https://pcredivewiki.tw/static/images/equipment/icon_equipment_{equipment_id}.png"
-                )
-                response.raise_for_status()
-                image = Image.open(BytesIO(response.content))
-                image.save(path)
-
     return image.resize((size, size), Image.LANCZOS).convert("RGBA")
+
+
+async def _fetch_equipment_icon(equipment_id: int):
+    """从 pcr-data 插件取普通装备图标；未安装或获取失败时返回 None。"""
+    service = await _get_pcr_data_service()
+    if service is None:
+        return None
+    try:
+        return await service.get_equipment_icon(equipment_id)
+    except Exception as e:
+        logger.warning(f"从 pcr-data 获取装备 {equipment_id} 图标失败：{e}")
+        return None
+
+
+async def get_equipment_img(equipment_id, size) -> Image.Image:
+    image = None
+    if equipment_id:
+        image = await _fetch_equipment_icon(int(equipment_id))
+    if image is None:
+        image = Image.open(res_path / "unknown.png")
+    return image.resize((size, size), Image.LANCZOS).convert("RGBA")
+
+
+def _draw_equip_stars(im, star: int, size: int, x: int, y: int) -> None:
+    """普通装备强化星级：5 颗星，前 star 颗金色，其余灰蓝空星。"""
+    star = max(0, min(5, int(star)))
+    filled = star_list[0].resize((size, size), Image.LANCZOS)
+    empty = star_list[3].resize((size, size), Image.LANCZOS)
+    for index in range(5):
+        sprite = filled if index < star else empty
+        im.paste(sprite, (x + index * size, y), mask=sprite)
 
 
 def _chara_fromid(*args, **kwargs):
@@ -142,93 +183,171 @@ async def load_unit_icon(info: Union[PlayerUnit, SupportUnit], size: int) -> Ima
     return image.resize((size, size), Image.LANCZOS)
 
 
+def _wrap_text(text: str, font, max_width: float) -> List[str]:
+    lines: List[str] = []
+    for raw in str(text).splitlines() or [""]:
+        line = ""
+        for char in raw:
+            if font.getlength(line + char) <= max_width:
+                line += char
+            else:
+                if line:
+                    lines.append(line)
+                line = char
+        lines.append(line)
+    return lines
+
+
+def _ex_pairs(info, prefix: str) -> List[Tuple[int, int]]:
+    return [
+        (
+            int(getattr(info, f"{prefix}_{index}", 0) or 0),
+            int(getattr(info, f"{prefix}_{index}_level", 0) or 0),
+        )
+        for index in range(1, 4)
+    ]
+
+
+async def _draw_ex_row(im, draw, title: str, slots, title_y: int, fonts) -> None:
+    draw.text((32, title_y), title, _UNIT_MUTED, fonts["section"])
+    icon_y = title_y + 26
+    for index, (equip_id, level) in enumerate(slots):
+        x = _EX_X[index]
+        ex_icon = await get_ex_equipment_img(equip_id, _EX_ICON_SIZE)
+        im.paste(ex_icon, (x, icon_y), mask=ex_icon)
+        if not equip_id:
+            continue
+        max_star = get_ex_equip_max_star(equip_id)
+        star_width = 16
+        star_w = max_star * star_width
+        star_x = x + (_EX_ICON_SIZE - star_w) // 2 - star_width
+        await draw_ex_equip_star(
+            im, max_star, level, star_width, star_x, icon_y + _EX_ICON_SIZE + 4
+        )
+
+
 async def draw_unit_img(
     info: Union[PlayerUnit, SupportUnit],
     font: ImageFont.ImageFont,
     icon_size: int,
     font_color: Tuple[int, int, int, int],
 ) -> Image.Image:
-    from ..util.tools import cut_str, get_font_size
-
-    im = Image.open(res_path / "pcr_unit.png").convert("RGBA")
-
-    icon = await load_unit_icon(info, icon_size)
-
-    im.paste(icon, (220, 71), mask=icon)
-    await draw_star(im, info.battle_rarity, info.rarity, 25, 195, 200)
-
+    """单个角色详情卡片：纯 PIL 自绘，不再套 ``pcr_unit.png`` 底图。"""
+    im = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), _UNIT_GRID_BG)
     draw = ImageDraw.Draw(im)
-    info.unique_level = str(info.unique_level) if info.unique_level != -1 else "未装备"
-    if info.unique_level2 != -1:
-        info.unique_level += f" / {info.unique_level2}"
-    try:
-        special_attribute = cut_str(f"{info.love_level}级", 20)
-    except Exception:
-        special_attribute = cut_str(info.special_attribute, 20)
-    text = "好感加成：" + "\n                    ".join(special_attribute)
-    for text_info in [
-        TextImageInfo(*get_font_size(font, info.name), 320, 320, info.name),
-        TextImageInfo(*get_font_size(font, str(info.level)), 320, 368, str(info.level)),
-        TextImageInfo(*get_font_size(font, str(info.rank)), 320, 464, str(info.rank)),
-        TextImageInfo(
-            *get_font_size(font, info.unique_level), 320, 416, info.unique_level
-        ),
-        TextImageInfo(
-            *get_font_size(font, str(info.union_burst)), 555, 320, str(info.union_burst)
-        ),
-        TextImageInfo(*get_font_size(font, str(info.ex)), 555, 464, str(info.ex)),
-        TextImageInfo(
-            *get_font_size(font, str(info.main_1)), 555, 368, str(info.main_1)
-        ),
-        TextImageInfo(
-            *get_font_size(font, str(info.main_2)), 555, 416, str(info.main_2)
-        ),
-        TextImageInfo(0, 0, 72, 720, text),
-    ]:
+    draw.rounded_rectangle(
+        (8, 8, IMAGE_WIDTH - 8, IMAGE_HEIGHT - 8),
+        radius=16,
+        fill=_UNIT_BG,
+        outline=_UNIT_BORDER,
+        width=2,
+    )
+    fonts = {
+        "name": ImageFont.truetype(font_cn_path, 26),
+        "star": ImageFont.truetype(font_cn_path, 20),
+        "body": ImageFont.truetype(font_cn_path, 18),
+        "small": ImageFont.truetype(font_cn_path, 14),
+        "section": ImageFont.truetype(font_cn_path, 16),
+        "equip_label": ImageFont.truetype(font_cn_path, 12),
+        "equip_value": ImageFont.truetype(font_cn_path, 17),
+        "love": ImageFont.truetype(font_cn_path, 15),
+    }
+
+    # 头部：头像 + 名称/星级 + 等级/Rank/专武/技能
+    icon = await load_unit_icon(info, 128)
+    im.paste(icon, (32, 30), icon)
+    draw.rounded_rectangle((30, 28, 162, 160), radius=14, outline=_UNIT_BORDER, width=2)
+
+    name = str(getattr(info, "name", "") or "")
+    rarity = getattr(info, "rarity", 0) or 0
+    level = getattr(info, "level", "") or "-"
+    rank = getattr(info, "rank", "") or "-"
+    unique = format_unique_line(
+        getattr(info, "unique_level", None), getattr(info, "unique_level2", None)
+    )
+    skills = format_skills(
+        getattr(info, "union_burst", None),
+        getattr(info, "main_1", None),
+        getattr(info, "main_2", None),
+        getattr(info, "ex", None),
+    )
+    draw.text(
+        (180, 30), _fit_text(name, fonts["name"], 370), _UNIT_TEXT, fonts["name"]
+    )
+    draw.text((180, 68), format_star(rarity), _UNIT_STAR, fonts["star"])
+    draw.text(
+        (180, 98), f"等级 {level} / Rank {rank}", _UNIT_TEXT, fonts["body"]
+    )
+    draw.text((180, 128), f"专武 {unique}", _UNIT_TEXT, fonts["body"])
+    if skills:
         draw.text(
-            (text_info.base_x - text_info.w, text_info.base_y - text_info.h),
-            text_info.text,
-            font_color,
-            font,
+            (180, 156),
+            _fit_text(skills, fonts["small"], 370),
+            _UNIT_MUTED,
+            fonts["small"],
         )
 
-    for index, equip in enumerate(
-        [
-            info.equip_1,
-            info.equip_2,
-            info.equip_3,
-            info.equip_4,
-            info.equip_5,
-            info.equip_6,
-        ]
-    ):
-        i = index % 2
-        if equip.isdigit():
-            await draw_star(im, 0, int(equip), 18, 95 + i * 370, 80 + 32 * (index - i))
+    # 普通装备 6 格：有装备 ID 就画图标（pcr-data），否则退回原来的强化文字
+    draw.text((32, 178), "装备", _UNIT_MUTED, fonts["section"])
+    equip_size, equip_gap, equip_start_x, equip_top = 70, 19, 39, 204
+    for index in range(6):
+        left = equip_start_x + index * (equip_size + equip_gap)
+        draw.rounded_rectangle(
+            (left, equip_top, left + equip_size, equip_top + equip_size),
+            radius=10,
+            fill=_UNIT_PANEL,
+            outline=_UNIT_BORDER,
+            width=1,
+        )
+        value = str(getattr(info, f"equip_{index + 1}", "") or "")
+        equipment_id = int(getattr(info, f"equip_id_{index + 1}", 0) or 0)
+        if value == "未装备" or (not equipment_id and not value):
+            _draw_centered(
+                draw,
+                left + equip_size / 2,
+                equip_top + 26,
+                "未装备",
+                fonts["equip_label"],
+                _UNIT_MUTED,
+            )
+            continue
+        if equipment_id:
+            equip_icon = await get_equipment_img(equipment_id, equip_size - 8)
+            im.paste(equip_icon, (left + 4, equip_top + 4), equip_icon)
         else:
-            w, h = get_font_size(font, equip)
-            draw.text(
-                (190 + i * 383 - w, 95 + 32 * (index - i) - h), equip, font_color, font
+            _draw_centered(
+                draw,
+                left + equip_size / 2,
+                equip_top + 24,
+                _fit_text(value, fonts["equip_value"], equip_size - 8),
+                fonts["equip_value"],
+                _UNIT_TEXT,
+            )
+        if value.isdigit():
+            star_count = int(value)
+            _draw_equip_stars(
+                im,
+                star_count,
+                12,
+                left + (equip_size - 60) // 2,
+                equip_top + equip_size + 2,
             )
 
-    for index, (equip_id, level) in enumerate(
-        [
-            (info.cb_ex_equip_1, info.cb_ex_equip_1_level),
-            (info.cb_ex_equip_2, info.cb_ex_equip_2_level),
-            (info.cb_ex_equip_3, info.cb_ex_equip_3_level),
-        ]
-    ):
-        ex_icon = await get_ex_equipment_img(equip_id, 118)
-        im.paste(ex_icon, (43 + 198 * index, 542), mask=ex_icon)
-        if equip_id:
-            await draw_ex_equip_star(
-                im,
-                get_ex_equip_max_star(equip_id),
-                level,
-                16,
-                40 + 200 * index,
-                630,
-            )
+    # 通常 EX / 团队战 EX 各一排 3 个
+    await _draw_ex_row(im, draw, "通常 EX 装备", _ex_pairs(info, "ex_equip"), 298, fonts)
+    await _draw_ex_row(
+        im, draw, "团队战 EX 装备", _ex_pairs(info, "cb_ex_equip"), 486, fonts
+    )
+
+    # 好感加成
+    draw.text((32, 666), "好感加成", _UNIT_MUTED, fonts["section"])
+    love_level = getattr(info, "love_level", None)
+    if love_level is not None:
+        love_text = f"{love_level}级"
+    else:
+        love_text = str(getattr(info, "special_attribute", "") or "-")
+    for index, line in enumerate(_wrap_text(love_text, fonts["love"], 529)[:4]):
+        draw.text((32, 690 + index * 19), line, _UNIT_TEXT, fonts["love"])
 
     return im
 
@@ -236,18 +355,19 @@ async def draw_unit_img(
 async def generate_box_img(
     all_info: List[Union[PlayerUnit, SupportUnit]],
 ) -> Image.Image:
-
     num = len(all_info)
-    IMAGE_COLUMN = math.isqrt(num)
-
+    if not num:
+        return Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), _UNIT_GRID_BG)
+    IMAGE_COLUMN = max(1, math.isqrt(num))
     IMAGE_ROW = math.ceil(num / IMAGE_COLUMN)
     base = Image.new(
-        "RGB", (IMAGE_COLUMN * IMAGE_WIDTH, IMAGE_ROW * IMAGE_HEIGHT), (0, 0, 0)
+        "RGB",
+        (IMAGE_COLUMN * IMAGE_WIDTH, IMAGE_ROW * IMAGE_HEIGHT),
+        _UNIT_GRID_BG,
     )
     font = ImageFont.truetype(font_cn_path, 20)
-    # (77, 76, 81, 255)
     img_list = [
-        await draw_unit_img(info, font, 155, (0, 0, 0, 255)) for info in all_info
+        await draw_unit_img(info, font, 128, _UNIT_TEXT) for info in all_info
     ]
     for i, (y, x) in enumerate(
         itertools.product(range(1, IMAGE_ROW + 1), range(1, IMAGE_COLUMN + 1))
@@ -258,8 +378,6 @@ async def generate_box_img(
         from_image = img_list[i]
         base.paste(from_image, ((x - 1) * IMAGE_WIDTH, (y - 1) * IMAGE_HEIGHT))
     return base
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +418,7 @@ _COL_W = 210
 _COL_GAP = 10
 _IMG_PAD = 16
 _HEADER_H = 54
-_COL_H = 284
+_COL_H = 320
 _AVATAR_SIZE = 56
 
 _CARD_BG = (255, 255, 255)
@@ -324,6 +442,7 @@ class SupportSlotCard:
     rank: str = ""
     unique: str = "无"
     ex: str = "0/0/0"
+    ex_normal: str = "0/0/0"
     skills: str = ""
     unit: object = None
 
@@ -341,7 +460,8 @@ class SupportSlotCard:
         lines = [
             f"等级 {self.level or '-'} / Rank {self.rank or '-'}",
             f"专武 {self.unique}",
-            f"EX {self.ex}",
+            f"通常EX {self.ex_normal}",
+            f"团队EX {self.ex}",
         ]
         if self.skills:
             lines.append(self.skills)
@@ -394,15 +514,25 @@ def format_skills(union_burst, main_1, main_2, ex) -> str:
     return "技能 " + "/".join(str(x) for x in levels)
 
 
-def format_cb_ex_line(unit) -> str:
-    """会战 EX 一行：三个坑位的强化星级，空位记 0，例如 ``0/5/5``。"""
+def format_ex_line(unit, prefix: str = "cb_ex_equip") -> str:
+    """EX 一行：三个坑位的强化星级，空位记 0，例如 ``0/5/5``。"""
     levels = []
     for index in range(1, 4):
-        if getattr(unit, f"cb_ex_equip_{index}", None):
-            levels.append(int(getattr(unit, f"cb_ex_equip_{index}_level", None) or 0))
+        if getattr(unit, f"{prefix}_{index}", None):
+            levels.append(int(getattr(unit, f"{prefix}_{index}_level", None) or 0))
         else:
             levels.append(0)
     return "/".join(str(level) for level in levels)
+
+
+def format_cb_ex_line(unit) -> str:
+    """团队战 EX 一行：三个坑位的强化星级，空位记 0。"""
+    return format_ex_line(unit, "cb_ex_equip")
+
+
+def format_normal_ex_line(unit) -> str:
+    """通常 EX 一行：三个坑位的强化星级，空位记 0。"""
+    return format_ex_line(unit, "ex_equip")
 
 
 def build_support_cards(data, name_of=None) -> List[SupportSlotCard]:
@@ -438,6 +568,7 @@ def build_support_cards(data, name_of=None) -> List[SupportSlotCard]:
                 getattr(unit, "unique_level2", None),
             )
             card.ex = format_cb_ex_line(unit)
+            card.ex_normal = format_normal_ex_line(unit)
             card.skills = format_skills(
                 getattr(unit, "union_burst", None),
                 getattr(unit, "main_1", None),

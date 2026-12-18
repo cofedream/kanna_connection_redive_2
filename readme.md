@@ -246,6 +246,9 @@ venv 里按 tag 安装好的那一份。
 
 - [pcr-account](https://github.com/cofedream/pcr-account)：账号库、B 站帐密续期与游戏登录，
   **必须 pip 安装并在 `MODULES_ON` 里启用**；
+- [pcr-data](https://github.com/cofedream/pcr-data)：游戏数据库、资源清单与图标缓存
+  （box 详情的 Ex 装备图标走它的 `DataService.get_ex_equip_icon`，不再请求 wiki），
+  **必须 pip 安装**；需要用【更新pcr资源】【查看pcr资源】时把插件壳也加进 `MODULES_ON`；
 - [multicq_send](https://github.com/SonderXiaoming/multicq_send)、
   [convert2img](https://github.com/SonderXiaoming/convert2img)：**无需加载**，kanna 直接 import。
   `convert2img` 需为**已兼容 Pillow 10+** 的版本（内部不再直接调 `font.getsize`，
@@ -263,19 +266,24 @@ venv 里按 tag 安装好的那一份。
    ```bash
    git clone https://github.com/SonderXiaoming/kanna_connection_redive_2
    git clone https://github.com/cofedream/pcr-account
+   git clone https://github.com/cofedream/pcr-data
    ```
 
-2. **安装 pcr-account**
+2. **安装 pcr-account 与 pcr-data**
 
    在 HoshinoBot 的 venv 里安装（用仓库地址并按 tag 固定版本，不要写本地相对路径）：
 
    ```bash
    cd /path/to/HoshinoBot
    .venv/bin/pip install \
-     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0"
+     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0" \
+     "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"
    ```
 
-   本地开发 pcr-account 时改用 `pip install -e /path/to/pcr-account`。
+   本地开发 pcr-account / pcr-data 时改用
+   `pip install -e /path/to/pcr-account`、`pip install -e /path/to/pcr-data`。
+   首次部署后发一次【更新pcr资源】（或运行 `python -m pcr_data download`）
+   把数据库、角色图标和 Ex 装备图标缓存到本地。
 
 3. **配置模块**
 
@@ -283,6 +291,7 @@ venv 里按 tag 安装好的那一份。
 
    ```python
    'pcr-account',
+   'pcr-data',
    'kanna_connection_redive_2',
    ```
 
@@ -331,6 +340,9 @@ pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 | 版本  | 说明     |
 | ----- | -------- |
 | 1.0.0 | 好的开始 |
+| 未发布 | 【box查询】【精准助战】【公会box查询】详情图改为与【我的助战】同款自绘卡片，不再依赖 `pcr_unit.png` 底图；同时解析并展示「通常 EX」与「团队战 EX」两排各 3 件（含强化星级），【我的助战】列内也分两行显示；旧库启动时自动补列，需重新【刷新box缓存】/【刷新助战缓存】一次才能看到通常 EX |
+| 未发布 | Ex 装备图标改从 pcr-data 插件获取（`pcr_data.get_ready_service().get_ex_equip_icon()`），移除 pcredivewiki 下载逻辑；未安装/获取失败时回退旧的本地 `ex_equipment/` 缓存与占位图 |
+| 未发布 | 【box查询】等详情图的普通装备从「强化数字」改为装备图标：解析 `equip_slot.id` 存入 `equip_id_1..6`（旧库启动自动补列），通过 pcr-data 的 `get_equipment_icon()` 取图标并在下方保留强化星级；旧缓存或没有装备 ID 的数据仍退回原来的文字显示，需重新【刷新box缓存】一次才能看到图标 |
 | 未发布 | 账号、绑定指令与游戏登录迁移到 pcr-account；kanna 只保留会战/竞技场/BOX 等业务表与监控状态 |
 | 未发布 | README 与帮助文本对齐实现：补齐 清空申请、帮助/超管维护指令；修正排行榜上限、查ID参数、已移除的 boss状态 等描述 |
 | 未发布 | 移除会战KPI：删除【会战KPI】【kpi调整】【清空kpi】【删除kpi】四条指令及 kpi 模块、ClanBattleKPI 模型与数据访问方法；等效出刀与补正不再提供（旧库中的 clanbattlekpi 表保留未删） |

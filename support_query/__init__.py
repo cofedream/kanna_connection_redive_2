@@ -8,7 +8,7 @@ from .util import (
     get_clan_member_ids,
     get_clan_members_info,
     get_support_list,
-    apply_cb_ex_equips,
+    apply_ex_equips,
     save_support_units,
     save_player_units,
     search_target,
@@ -152,7 +152,7 @@ async def create_support_cache(
         for unit_data in as_list(self_support.unit_list)
         if unit_data.id in clan_positions
     ]
-    apply_cb_ex_equips(self_unit_list, self_support.user_ex_equip)
+    apply_ex_equips(self_unit_list, self_support.user_ex_equip)
 
     try:
         await save_support_units(

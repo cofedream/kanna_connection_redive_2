@@ -22,7 +22,7 @@ from ..account import query
 from ..database.models import PlayerUnit, SupportUnit
 from ..database.dal import pcr_sqla
 from ..basedata import FilePath
-from .box_cache import apply_cb_ex_equips, save_player_units
+from .box_cache import apply_ex_equips, save_player_units
 from .create_img import generate_box_img
 from .support_cache import as_list, letter2chinese, parse_unit_data
 from .support_slot import MODE_TITLES, cache_slot, positions, slot_index
@@ -252,7 +252,7 @@ async def change_support_unit(
         # 下面都是「确认图」的收尾工作：支援已经改成功了，画不出来也只能少张图，
         # 不能让异常把结论翻成「更换失败」。
         try:
-            apply_cb_ex_equips([unit_info], player_info.user_ex_equip)
+            apply_ex_equips([unit_info], player_info.user_ex_equip)
             unit_info = parse_unit_data(unit_info)
             unit_info["support_position"] = try_position
             unit_info["user_id"] = account.user_id

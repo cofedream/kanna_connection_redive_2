@@ -59,7 +59,7 @@ sc = _load(
 # 最低限度的游戏侧对象：只带 support_cache 真正读的属性，
 # 免得为了造 pydantic 模型把测试拴在 pcr_client 的版本上。
 def unit(full_id, level=200, rank=24, equip_slots=6, unique_slots=0,
-         cb_slots=0, skills=True):
+         cb_slots=0, ex_slots=0, skills=True):
     return SimpleNamespace(
         id=full_id,
         unit_rarity=5,
@@ -79,6 +79,12 @@ def unit(full_id, level=200, rank=24, equip_slots=6, unique_slots=0,
         ],
         unique_equip_slot=[
             SimpleNamespace(is_slot=1, enhancement_pt=10) for _ in range(unique_slots)
+        ],
+        ex_equip_slot=[
+            SimpleNamespace(
+                serial_id=0, ex_equipment_id=0, enhancement_pt=0
+            )
+            for _ in range(ex_slots)
         ],
         cb_ex_equip_slot=[
             SimpleNamespace(
@@ -219,6 +225,21 @@ class OptionalFieldTests(unittest.TestCase):
             (rows[0]["union_burst"], rows[0]["main_1"], rows[0]["ex"]), (0, 0, 0)
         )
 
+    def test_normal_equipment_slot_ids_are_parsed(self):
+        unit_data = unit(104301, equip_slots=6)
+        unit_data.equip_slot[0] = SimpleNamespace(
+            id=101001, is_slot=1, enhancement_pt=160, serial_id=0
+        )
+        rows = self.build(
+            units=[unit_data],
+            loves=[love(1043)],
+            friend_support_list=None,
+            support_list=None,
+        )
+        self.assertEqual(rows[0]["equip_id_1"], 101001)
+        self.assertEqual(rows[0]["equip_1"], "1")
+        self.assertEqual(rows[0]["equip_id_2"], 0)
+
     def test_missing_ex_equip_slots_default_to_zero(self):
         rows = self.build(
             units=[unit(104301, cb_slots=1)],
@@ -229,6 +250,33 @@ class OptionalFieldTests(unittest.TestCase):
         self.assertEqual(
             [rows[0][f"cb_ex_equip_{i}"] for i in (1, 2, 3)], [0, 0, 0]
         )
+        self.assertEqual(
+            [rows[0][f"ex_equip_{i}"] for i in (1, 2, 3)], [0, 0, 0]
+        )
+
+    def test_normal_and_clan_battle_ex_equips_are_both_parsed(self):
+        unit_data = unit(104301, ex_slots=3, cb_slots=3)
+        unit_data.ex_equip_slot[0] = SimpleNamespace(
+            serial_id=1, ex_equipment_id=4101351, enhancement_pt=5000
+        )
+        unit_data.cb_ex_equip_slot[1] = SimpleNamespace(
+            serial_id=2, ex_equipment_id=4101351, enhancement_pt=5000
+        )
+        rows = self.build(
+            units=[unit_data],
+            loves=[love(1043)],
+            friend_support_list=None,
+            support_list=None,
+        )
+        row = rows[0]
+        self.assertEqual(
+            (row["ex_equip_1"], row["ex_equip_1_level"]), (4101351, 4)
+        )
+        self.assertEqual(
+            (row["cb_ex_equip_2"], row["cb_ex_equip_2_level"]), (4101351, 4)
+        )
+        self.assertEqual(row["ex_equip_2"], 0)
+        self.assertEqual(row["cb_ex_equip_1"], 0)
 
     def test_units_none_is_empty(self):
         self.assertEqual(self.build(units=None), [])
