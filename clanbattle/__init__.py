@@ -17,13 +17,14 @@ from pcr_account import (
 # 业务库建表必须先于本模块的 refresh_record 注册；显式 import，避免依赖
 # 插件加载器按文件名排序（不同加载器的顺序不一致）。
 from .. import bootstrap  # noqa: F401
-from ..account import query
-from ..basedata import NoticeType, Platform
+from ..account import monitor_session_source, query
+from ..basedata import NoticeType
 from ..database.dal import pcr_sqla, RecordDao
 from ..database.models import NoticeCache, SLDao
 from ..setting import ClientSetting
 from ..util import monitor_registry
 from ..util.auto_boss import clan_boss_info
+from ..monitor_session import start_monitor_session
 from ..util.decorator import check_account_qqid, check_priv_adimin, reject_at_others
 from ..util.member import format_monitor_name, get_member_name, remember_member_name
 from ..util.tools import anywhere_send
@@ -154,24 +155,23 @@ async def clanbattle_monitor(
     clan_info = clanbattle_info[group_id]
     # 保存账号与会话入口，供每日重置后的下一次会话惰性恢复。
     # 台服不参与共享登录会话，保持原有的退出行为。
-    session_kwargs = {"account": account}
-    if account.platform != Platform.tw_id.value:
-        session_kwargs["client_provider"] = query
-    try:
+    session_kwargs = monitor_session_source(account)
+
+    async def init_monitor(client):
         await clan_info.init(
-            await query(account), qq_id, ev.self_id, **session_kwargs
+            client, qq_id, ev.self_id, **session_kwargs
         )
-    except Exception:
-        try:
-            await clan_info.init(
-                await query(account, True), qq_id, ev.self_id, **session_kwargs
-            )
-        except Exception as e:
-            await bot.send(
-                ev, "初始化多次失败，请重绑账号或者手动上号检查是否可登录后重试"
-            )
-            await bot.send(ev, str(e))
-            return
+
+    try:
+        await start_monitor_session(
+            account, init=init_monitor, provider=query
+        )
+    except Exception as e:
+        await bot.send(
+            ev, "初始化多次失败，请重绑账号或者手动上号检查是否可登录后重试"
+        )
+        await bot.send(ev, str(e))
+        return
 
     loop_num = clan_info.loop_num
     # 监控人以游戏昵称为主（登录时已刷新），QQ 昵称只作括注，官方机器人拿不到群名片

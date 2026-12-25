@@ -1,12 +1,11 @@
 """Run without a bot or game account: python -m unittest discover -s tests -v."""
 
-import ast
 import importlib.util
-from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+from _helpers import ROOT, load_methods
+
 spec = importlib.util.spec_from_file_location(
     "damage_correction", ROOT / "clanbattle" / "damage_correction.py"
 )
@@ -164,19 +163,6 @@ class TrackerTests(unittest.TestCase):
         self.tracker.update(top(0, [kill, self.anchor]))
         self.tracker.reset(top(1000, []))
         self.assertEqual(self.tracker.record_damage(record(1700)), 1700)
-
-
-def load_methods(path, class_name, methods, namespace):
-    # Execute the actual integration methods without importing Hoshino's bot
-    # startup decorators, account store, or network clients.
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
-    cls.bases = []
-    cls.body = [n for n in cls.body if getattr(n, "name", None) in methods]
-    isolated = ast.Module(body=[cls], type_ignores=[])
-    namespace["__name__"] = "test_integration"
-    exec(compile(isolated, str(path), "exec"), namespace)
-    return namespace[class_name]
 
 
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):

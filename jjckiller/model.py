@@ -10,17 +10,17 @@ from loguru import logger
 from nonebot import MessageSegment
 from PIL import Image
 
-from pcr_account import SessionTakenOverError
-from pcr_client import (
-    BaseClient,
-    NeedReLoginError,
-    SessionExpiredError,
-    check_client,
-)
+from pcr_client import BaseClient
 
 from ..database.dal import pcr_sqla
 from ..database.models import ArenaSetting
 from ..errorclass import CancelledError
+from ..monitor_session import (
+    MonitorSession,
+    SessionRecovery,
+    ensure_monitor_session,
+    recover_monitor_session,
+)
 from ..util.runtime import run_group
 from ..util.task_pool import PoolBase, PrioritizedQueryItemBase
 from ..util.tools import anywhere_send
@@ -29,7 +29,7 @@ from .get_img import generate_player_rank
 name_cache = {}
 
 
-class Arena:
+class Arena(MonitorSession):
     def __init__(self, user_id: int) -> None:
         self.loop_num = 0
         self.error_count = 0
@@ -44,8 +44,7 @@ class Arena:
         self.viewer_id = 0
         self.client = None
         # 下一次需要会话时用来重新向 pcr-account 查询/采用共享登录会话。
-        self.account = None
-        self.client_provider = None
+        self.bind_session_source(None)
 
     async def init(
         self,
@@ -62,8 +61,7 @@ class Arena:
         self.loop_num += 1
         self.battle_record = []
         self.client = client
-        self.account = account
-        self.client_provider = client_provider
+        self.bind_session_source(account, client_provider)
         self.platform = platform
         self.group_id = group_id
         self.bot_id = bot_id
@@ -73,44 +71,6 @@ class Arena:
         self.setting = await pcr_sqla.get_jjc_setting(self.user_id)
         await self.refresh_jjc_info()
         await self.refresh_jjc_info(True)
-
-    async def ensure_client(self) -> BaseClient:
-        """下一次需要会话时采用/重新获取共享登录会话，必要时换用新客户端。
-
-        跨过每日重置或别的插件发布新会话后，下一次轮询/查询先走这里：通过
-        pcr-account 的查询路径采用有效共享会话，每日重置后安全重登。被顶号时
-        抛 :class:`SessionTakenOverError`，交给退出路径按顶号处理。
-        """
-        provider = getattr(self, "client_provider", None)
-        if provider is None:
-            return self.client
-        self.client = await provider(self.account)
-        return self.client
-
-    async def renew_session_on_error(self, exc_value) -> str:
-        """监控出错时判断会话能否惰性恢复，还是已被顶号应退出。
-
-        返回值含义与出刀监控一致：``"recovered"`` / ``"taken_over"`` /
-        ``"alive"`` / ``"unavailable"``。
-        """
-        if getattr(self, "client_provider", None) is None:
-            return "unavailable"
-        if isinstance(exc_value, SessionTakenOverError):
-            return "taken_over"
-        session_error = isinstance(
-            exc_value, (SessionExpiredError, NeedReLoginError)
-        )
-        if not session_error and getattr(
-            getattr(self, "client", None), "session_invalid", False
-        ):
-            session_error = True
-        try:
-            await self.ensure_client()
-        except SessionTakenOverError:
-            return "taken_over"
-        except Exception:
-            return "alive"
-        return "recovered" if session_error else "alive"
 
     async def notify(self, title: str, body: str):
         if self.group_id:
@@ -214,10 +174,9 @@ class ArenaPool(PoolBase):
                 raise CancelledError
 
             # 惰性恢复：下一次需要会话时再取/采用共享会话并替换客户端。每日重置
-            # 后在这里安全重登；已有别的插件发布有效会话时直接采用，不重复登录。
-            ensure_client = getattr(arena, "ensure_client", None)
-            if ensure_client is not None:
-                await ensure_client()
+            # 后在这里按原流程登录；已有别的插件发布有效会话时直接采用，不重复
+            # 登录；顶号失效由退出路径处理。
+            await ensure_monitor_session(arena)
 
             arena.loop_check = time.time()
             if arena.setting.jjc_notice:
@@ -284,31 +243,18 @@ class ArenaHandle:
                 "当前账号被顶号，竞技场监控已退出",
             )
 
-        recover = getattr(self.arena_info, "renew_session_on_error", None)
-        if recover is not None:
-            try:
-                outcome = await recover(exc_value)
-            except Exception:
-                outcome = "alive"
-            if outcome == "taken_over":
-                await exit_taken_over()
-                return
-            if outcome == "recovered":
-                # 每日重置/采用别的客户端发布的会话：换好客户端继续轮询，
-                # 不算一次失败，也不播报被顶号。
-                self.arena_info.error_count = 0
-                self.arena_info.loop_check = time.time()
-                if self.arena_info.group_id:
-                    run_group[self.arena_info.group_id] = self.arena_info.bot_id
-                return True
-            if outcome == "unavailable" and not await check_client(
-                self.arena_info.client
-            ):
-                await exit_taken_over()
-                return
-        elif not await check_client(self.arena_info.client):
+        outcome = await recover_monitor_session(self.arena_info, exc_value)
+        if outcome is SessionRecovery.TAKEN_OVER:
             await exit_taken_over()
             return
+        if outcome is SessionRecovery.RECOVERED:
+            # 每日重置/采用别的客户端发布的会话：换好客户端继续轮询，
+            # 不算一次失败，也不播报被顶号。
+            self.arena_info.error_count = 0
+            self.arena_info.loop_check = time.time()
+            if self.arena_info.group_id:
+                run_group[self.arena_info.group_id] = self.arena_info.bot_id
+            return True
 
         if self.arena_info.error_count > 3:
             self.arena_info.error_count = 0

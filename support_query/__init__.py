@@ -64,8 +64,9 @@ async def _own_pcrid(qq_id: int):
     return account.viewer_id if account else None
 
 
-# 会话还在时定时刷新 BOX 缓存：只是发 API 请求，不会重新登录，所以不会顶号。
-# 没有会话的账号一律跳过（见 account.live_session），刷新名单只有用过 BOX 的 QQ。
+# 会话还在时定时刷新 BOX 缓存：只通过只读查询采用已有共享会话，不发登录请求，
+# 所以不会顶号；没有有效会话的账号一律跳过（见 account.query_existing）。
+# 刷新名单只有用过 BOX 的 QQ。
 auto_refresher = BoxAutoRefresher(
     interval=SupportQuerySetting.refresh_interval_minutes.value * 60
 )

@@ -21,6 +21,8 @@ import types
 import unittest
 from pathlib import Path
 
+from _helpers import async_value
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -166,13 +168,13 @@ class LoginAttempted(Exception):
 
 
 class FakeSharedService:
-    """新接口：通过 ``shared_session`` 暴露共享会话，不提供旧客户端缓存结构。"""
+    """新接口：提供只读 ``query_existing``，不提供旧客户端缓存结构。"""
 
-    def __init__(self, accounts, snapshot, *, allow_query=True):
+    def __init__(self, accounts, snapshot):
         self._accounts = accounts
         self.snapshot = snapshot
-        self.allow_query = allow_query
-        self.queried = []
+        self.existing_calls = []
+        self.query_calls = 0
         self.clients = {}
 
     def shared_session(self, account):
@@ -181,15 +183,20 @@ class FakeSharedService:
     async def list_accounts(self, user_id):
         return self._accounts.get(user_id, [])
 
-    async def query(self, account, is_force=False):
-        self.queried.append((account.viewer_id, is_force))
-        if is_force or not self.allow_query:
-            raise LoginAttempted()
+    async def query_existing(self, account):
+        """只采用有效共享会话；无效/过期时返回 None，绝不登录。"""
+        self.existing_calls.append(account.viewer_id)
+        if self.snapshot is None or not self.snapshot.is_valid():
+            return None
         client = self.clients.get(account.viewer_id)
         if client is None:
             client = FakeClient(account.viewer_id)
             self.clients[account.viewer_id] = client
         return client
+
+    async def query(self, account, is_force=False):
+        self.query_calls += 1
+        raise LoginAttempted()
 
 
 class FakeDal:
@@ -440,20 +447,18 @@ class AutoRefreshSafetyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoRefreshSharedSessionTests(unittest.IsolatedAsyncioTestCase):
-    """后台刷新只读共享会话：没有有效会话就跳过，有效时只走非强制查询。"""
+    """后台刷新只读共享会话：没有有效会话就跳过，绝不走会登录的 query。"""
 
-    def make(self, snapshot, *, allow_query=True):
+    def make(self, snapshot):
         account = FakeAccount(111)
-        service = FakeSharedService(
-            {100: [account]}, snapshot, allow_query=allow_query
-        )
+        service = FakeSharedService({100: [account]}, snapshot)
         saver = FakeSaver()
         refresher = _auto.BoxAutoRefresher(
             FakeDal([100]), interval=1800, saver=saver
         )
         return service, saver, refresher
 
-    async def test_valid_shared_session_is_refreshed_without_forced_login(self):
+    async def test_valid_shared_session_is_refreshed_without_login_or_query(self):
         service, saver, refresher = self.make(
             FakeSharedState(expires_at=time.time() + 3600)
         )
@@ -461,34 +466,52 @@ class AutoRefreshSharedSessionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(outcomes[0].refreshed)
         self.assertEqual(len(saver.calls), 1)
-        self.assertEqual(service.queried, [(111, False)])
+        self.assertEqual(service.existing_calls, [111])
+        self.assertEqual(service.query_calls, 0)
 
     async def test_invalidated_shared_session_skips_before_query(self):
-        service, saver, refresher = self.make(
-            FakeSharedState(invalidated=True), allow_query=False
-        )
+        service, saver, refresher = self.make(FakeSharedState(invalidated=True))
         outcomes = await refresher.run_once(service)
 
         self.assertFalse(outcomes[0].refreshed)
-        self.assertEqual(service.queried, [])
+        self.assertEqual(service.existing_calls, [111])
+        self.assertEqual(service.query_calls, 0)
         self.assertEqual(saver.calls, [])
 
     async def test_expired_shared_session_skips_before_query(self):
-        service, saver, refresher = self.make(
-            FakeSharedState(expires_at=1), allow_query=False
-        )
+        service, saver, refresher = self.make(FakeSharedState(expires_at=1))
         outcomes = await refresher.run_once(service)
 
         self.assertFalse(outcomes[0].refreshed)
-        self.assertEqual(service.queried, [])
+        self.assertEqual(service.existing_calls, [111])
+        self.assertEqual(service.query_calls, 0)
         self.assertEqual(saver.calls, [])
 
     async def test_missing_shared_session_skips_before_query(self):
-        service, saver, refresher = self.make(None, allow_query=False)
+        service, saver, refresher = self.make(None)
         outcomes = await refresher.run_once(service)
 
         self.assertFalse(outcomes[0].refreshed)
-        self.assertEqual(service.queried, [])
+        self.assertEqual(service.existing_calls, [111])
+        self.assertEqual(service.query_calls, 0)
+        self.assertEqual(saver.calls, [])
+
+    async def test_crossing_daily_reset_before_query_never_logs_in(self):
+        """检查之后恰好跨过每日重置：只读查询返回 None 并跳过，不能落到 query。"""
+        service, saver, refresher = self.make(
+            FakeSharedState(expires_at=time.time() + 3600)
+        )
+
+        async def expired_at_query(account):
+            service.existing_calls.append(account.viewer_id)
+            return None
+
+        service.query_existing = expired_at_query
+        outcomes = await refresher.run_once(service)
+
+        self.assertFalse(outcomes[0].refreshed)
+        self.assertIn("会话", outcomes[0].skipped)
+        self.assertEqual(service.query_calls, 0)
         self.assertEqual(saver.calls, [])
 
 
@@ -581,7 +604,7 @@ class RealSaverIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.user_chara_info = []
 
         client = service.clients.setdefault(111, FakeClient(111))
-        client.load_index = lambda: _async_value(IndexWithUnit(111))
+        client.load_index = lambda: async_value(IndexWithUnit(111))
 
         outcomes = await refresher.run_once(service)
         rows = await sqla.get_player_units(100, pcrid=111)
@@ -590,14 +613,5 @@ class RealSaverIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row.unit_id for row in rows], [1043])
         await sqla.engine.dispose()
         tmpdir.cleanup()
-
-
-def _async_value(value):
-    async def inner():
-        return value
-
-    return inner()
-
-
 if __name__ == "__main__":
     unittest.main()

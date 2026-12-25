@@ -7,14 +7,10 @@ from typing import Dict, List
 
 from loguru import logger
 
-from pcr_account import SessionTakenOverError
 from pcr_client import (
     BaseClient,
     DetailHttpError,
     LoadIndexResponse,
-    NeedReLoginError,
-    SessionExpiredError,
-    check_client,
 )
 from pcr_client.response import (
     BattleInfo,
@@ -26,6 +22,12 @@ from ..basedata import ItemID, NoticeType, stage_dict
 from ..database.dal import pcr_sqla
 from ..database.models import RecordDao
 from ..errorclass import CancelledError
+from ..monitor_session import (
+    MonitorSession,
+    SessionRecovery,
+    ensure_monitor_session,
+    recover_monitor_session,
+)
 from ..util.runtime import run_group
 from ..util import monitor_registry
 from ..util.task_pool import PoolBase, PrioritizedQueryItemBase
@@ -68,7 +70,7 @@ def estimate_carry_seconds(hp, raw_damage, start_time, battle_time):
     return min(90, 110 - battle_time * hp // raw_damage)
 
 
-class ClanBattle:
+class ClanBattle(MonitorSession):
     def __init__(self, group_id: int) -> None:
         self.rank = 0  # 会战排名
         self.lap_num = 0  # 周目（会战周目，boss可能多一周目）
@@ -90,8 +92,7 @@ class ClanBattle:
         self.entries = EntryTracker('')
         self.client = None
         # 下一次需要会话时用来重新向 pcr-account 查询/采用共享登录会话。
-        self.account = None
-        self.client_provider = None
+        self.bind_session_source(None)
         # 下一轮是否要抓战斗日志入库：监控（重）启动时要回填，入库失败时要重试，
         # 其余没有新刀的空转轮次直接跳过，省掉 battle_log_list 请求。
         self.record_pending = True
@@ -111,8 +112,7 @@ class ClanBattle:
         self.loop_num += 1
         self.record_pending = True  # 重开监控时先补一轮战报入库
         self.client = client
-        self.account = account
-        self.client_provider = client_provider
+        self.bind_session_source(account, client_provider)
         self.bot_id = bot_id
         self.user_id = user_id
         for _ in range(3):
@@ -152,52 +152,6 @@ class ClanBattle:
             loop_num=self.loop_num,
             account_name=self.account_name,
         )
-
-    async def ensure_client(self) -> BaseClient:
-        """下一次需要会话时采用/重新获取共享登录会话，必要时换用新客户端。
-
-        监控只在启动时拿一次客户端；跨过每日重置或别的插件登录并发布了新会话
-        后，下一次轮询先走这里：通过 pcr-account 的查询路径采用有效共享会话，
-        每日重置后安全重登。被顶号时 ``pcr-account`` 抛
-        :class:`SessionTakenOverError`，交给退出路径按顶号处理。
-        """
-        provider = getattr(self, "client_provider", None)
-        if provider is None:
-            return self.client
-        self.client = await provider(self.account)
-        return self.client
-
-    async def renew_session_on_error(self, exc_value) -> str:
-        """监控出错时判断会话能否惰性恢复，还是已被顶号应退出。
-
-        返回：
-
-        - ``"recovered"``：出错原因是会话过期（每日重置）或当前客户端已失效，
-          且已经重新取得/采用可用的共享会话，换好客户端后继续轮询；
-        - ``"taken_over"``：共享会话已被顶号失效，调用方应退出，不能自动重登；
-        - ``"alive"``：会话没有恢复出替代客户端，但也不是顶号（例如网络错误、
-          重登时网络失败），按普通错误重试并累计失败次数；
-        - ``"unavailable"``：没有接入共享会话（台服/旧对象），由调用方沿用旧的
-          探活逻辑判断。
-        """
-        if getattr(self, "client_provider", None) is None:
-            return "unavailable"
-        if isinstance(exc_value, SessionTakenOverError):
-            return "taken_over"
-        session_error = isinstance(
-            exc_value, (SessionExpiredError, NeedReLoginError)
-        )
-        if not session_error and getattr(
-            getattr(self, "client", None), "session_invalid", False
-        ):
-            session_error = True
-        try:
-            await self.ensure_client()
-        except SessionTakenOverError:
-            return "taken_over"
-        except Exception:
-            return "alive"
-        return "recovered" if session_error else "alive"
 
     async def get_coin(self) -> int:
         load_index: LoadIndexResponse = await self.client.load_index()
@@ -526,10 +480,9 @@ class ClanBattlePool(PoolBase):
                 raise CancelledError
 
             # 惰性恢复：下一次需要会话时再取/采用共享会话并替换客户端。每日重置
-            # 后在这里安全重登；已有别的插件发布有效会话时直接采用，不重复登录。
-            ensure_client = getattr(clan_info, "ensure_client", None)
-            if ensure_client is not None:
-                await ensure_client()
+            # 后在这里按原流程登录；已有别的插件发布有效会话时直接采用，不重复
+            # 登录；顶号失效由退出路径处理。
+            await ensure_monitor_session(clan_info)
 
             clan_info.loop_check = time.time()
             # 刷新存活时间，重启后可以据此估算监控是在哪一刻断的。
@@ -621,30 +574,17 @@ class ClanbattleHandle:
                 self.clan_info.bot_id,
             )
 
-        recover = getattr(self.clan_info, "renew_session_on_error", None)
-        if recover is not None:
-            try:
-                outcome = await recover(exc_value)
-            except Exception:
-                outcome = "alive"
-            if outcome == "taken_over":
-                await exit_taken_over()
-                return
-            if outcome == "recovered":
-                # 每日重置/采用别的客户端发布的会话：换好客户端继续轮询，
-                # 不算一次失败，也不播报被顶号。
-                self.clan_info.error_count = 0
-                self.clan_info.loop_check = time.time()
-                run_group[self.clan_info.group_id] = self.clan_info.bot_id
-                return True
-            if outcome == "unavailable" and not await check_client(
-                self.clan_info.client
-            ):
-                await exit_taken_over()
-                return
-        elif not await check_client(self.clan_info.client):
+        outcome = await recover_monitor_session(self.clan_info, exc_value)
+        if outcome is SessionRecovery.TAKEN_OVER:
             await exit_taken_over()
             return
+        if outcome is SessionRecovery.RECOVERED:
+            # 每日重置/采用别的客户端发布的会话：换好客户端继续轮询，
+            # 不算一次失败，也不播报被顶号。
+            self.clan_info.error_count = 0
+            self.clan_info.loop_check = time.time()
+            run_group[self.clan_info.group_id] = self.clan_info.bot_id
+            return True
 
         if self.clan_info.error_count > 3:
             self.clan_info.error_count = 0

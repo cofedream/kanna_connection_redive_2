@@ -21,6 +21,41 @@ async def query(account, is_force: bool = False):
     return await service.query(account, is_force)
 
 
+def participates_in_shared_session(account) -> bool:
+    """该账号是否属于共享登录会话范围（B服/渠道服，不含台服）。"""
+    return getattr(account, "platform", None) != Platform.tw_id.value
+
+
+def monitor_session_source(account) -> dict:
+    """监控启动时传给监控 ``init`` 的共享会话来源参数。
+
+    台服不参与共享登录会话，保持原来的退出行为；B服/渠道服保存账号与
+    ``query`` 作为下一次需要会话时的查询入口。
+    """
+    kwargs = {"account": account}
+    if participates_in_shared_session(account):
+        kwargs["client_provider"] = query
+    return kwargs
+
+
+async def query_existing(service, account, *, now: Optional[float] = None):
+    """只取当前已有的登录会话；没有有效会话时返回 ``None``，绝不触发登录。
+
+    后台只读任务（support_query 的定时 BOX 刷新）走这里：
+
+    - 新版 pcr-account 提供 ``service.query_existing(account)``（只读采用共享
+      会话，不发探活、不登录），直接使用；
+    - 旧版 pcr-account（例如 0.2.0）没有这个接口时，退回“旧客户端缓存仍有效
+      才复用”的兼容路径。这是旧版本的兼容回退，完整行为需要新版 pcr-account。
+    """
+    readonly = getattr(service, "query_existing", None)
+    if callable(readonly):
+        return await readonly(account)
+    if live_session(service, account, now=now) is None:
+        return None
+    return await service.query(account)
+
+
 def live_session(service, account, now: Optional[float] = None):
     """账号当前可复用的登录会话；没有则返回 ``None``。
 
@@ -59,7 +94,7 @@ def live_session(service, account, now: Optional[float] = None):
                 return None
             return snapshot
         # B服/渠道服没有共享会话就是没有可用会话，不能再退回旧客户端缓存。
-        if getattr(account, "platform", None) != Platform.tw_id.value:
+        if participates_in_shared_session(account):
             return None
 
     cache = getattr(getattr(service, "session", None), "cache", None)

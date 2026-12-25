@@ -1,38 +1,18 @@
 """监控登记在「开机」与「退出」路径上的接线回归测试：不需要 bot 或游戏账号。"""
 
-import ast
 import asyncio
 import contextlib
 import time
 import unittest
-from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
-ROOT = Path(__file__).resolve().parents[1]
+from _helpers import ROOT, load_class, load_methods, load_module, registry_stub
 
-
-def load_methods(path, class_name, methods, namespace):
-    """只执行指认的类方法，避开 Hoshino 的启动装饰器、网络客户端和数据库。"""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    cls = next(
-        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name
-    )
-    cls.bases = []
-    cls.body = [n for n in cls.body if getattr(n, "name", None) in methods]
-    isolated = ast.Module(body=[cls], type_ignores=[])
-    namespace["__name__"] = "test_monitor_lifecycle"
-    exec(compile(isolated, str(path), "exec"), namespace)
-    return namespace[class_name]
-
-
-def registry_stub():
-    return NS(
-        KIND_CLAN="clan",
-        register=Mock(),
-        unregister=Mock(),
-        heartbeat=Mock(),
-    )
+_monitor = load_module("kanna_monitor_session_lifecycle", ROOT / "monitor_session.py")
+MonitorSession = _monitor.MonitorSession
+SessionRecovery = _monitor.SessionRecovery
+recover_monitor_session = _monitor.recover_monitor_session
 
 
 class InitRegistrationTests(unittest.IsolatedAsyncioTestCase):
@@ -62,10 +42,14 @@ class InitRegistrationTests(unittest.IsolatedAsyncioTestCase):
         async def noop(*args, **kwargs):
             return None
 
-        cls = load_methods(
+        cls = load_class(
             ROOT / "clanbattle/model.py",
             "ClanBattle",
-            {"init"},
+            {"MonitorSession": MonitorSession, "BaseClient": object},
+            methods={"init"},
+            keep_bases=True,
+        )
+        cls.init.__globals__.update(
             {
                 "contextlib": contextlib,
                 "time": time,
@@ -77,7 +61,7 @@ class InitRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 "clan_boss_info": NS(lap2stage=lambda lap: "B"),
                 "monitor_registry": registry,
-            },
+            }
         )
         instance = cls.__new__(cls)
         instance.group_id = 100
@@ -142,14 +126,21 @@ class HandleExitTests(unittest.IsolatedAsyncioTestCase):
                 "asyncio": asyncio,
                 "time": time,
                 "monitor_registry": registry,
-                "check_client": check_client,
                 "anywhere_send": anywhere_send,
                 "run_group": {},
                 "logger": NS(error=Mock()),
                 "format_exc": lambda: "traceback",
                 "print": printed.append,
+                "recover_monitor_session": recover_monitor_session,
+                "SessionRecovery": SessionRecovery,
             },
         )
+
+        async def renew_session_on_error(exc_value):
+            if client_ok:
+                return SessionRecovery.RETRY
+            return SessionRecovery.TAKEN_OVER
+
         clan_info = NS(
             group_id=100,
             bot_id=11,
@@ -158,6 +149,7 @@ class HandleExitTests(unittest.IsolatedAsyncioTestCase):
             loop_num=current_loop,
             loop_check=1,
             error_count=error_count,
+            renew_session_on_error=renew_session_on_error,
         )
         handle = handle_cls.__new__(handle_cls)
         handle.clan_info = clan_info

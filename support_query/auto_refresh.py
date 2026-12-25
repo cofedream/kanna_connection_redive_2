@@ -7,9 +7,10 @@ pcr-account 的**共享登录会话**按游戏角色保存在进程里，直到�
 
 三条硬约束（定时任务一旦违反就会伤到玩家）：
 
-1. **绝不主动登录**：没有有效共享会话就跳过（``account.live_session`` 读取
-   ``service.shared_session``）。``service.query`` 在没有有效会话时会重新登录，
-   那就是顶号。
+1. **绝不主动登录**：没有有效共享会话就跳过。取客户端只走
+   ``account.query_existing``（新版 pcr-account 的只读查询，绝不登录、也不发
+   探活请求）；不再“先检查 live_session 再调 service.query”。后者在没有有效
+   会话时会重新登录，而且检查和取客户端之间跨过每日重置时会意外登录（顶号）。
 2. **不并发写同一个账号**：每个 ``(user_id, viewer_id)`` 一把锁，避免和前台的
    【刷新box缓存】互相删除/覆盖。
 3. **不做无用功**：同一账号一个周期内只刷一次；定时任务自己出异常只记日志，
@@ -28,7 +29,7 @@ from loguru import logger
 
 from pcr_account import SessionTakenOverError
 
-from ..account import live_session
+from ..account import query_existing
 from ..database.dal import pcr_sqla
 from .box_cache import save_player_units
 
@@ -115,10 +116,6 @@ class BoxAutoRefresher:
         if viewer_id is None:
             outcome.skipped = "账号没有游戏ID"
             return outcome
-        if live_session(service, account, now=self._clock()) is None:
-            # 没有会话时 query() 会重新登录＝顶号，这是后台任务绝对不做的事
-            outcome.skipped = "没有可用会话"
-            return outcome
         if not self.due(user_id, viewer_id):
             outcome.skipped = "本轮已刷过"
             return outcome
@@ -129,13 +126,14 @@ class BoxAutoRefresher:
             if not self.due(user_id, viewer_id):
                 outcome.skipped = "本轮已刷过"
                 return outcome
-            # 等锁期间会话可能刚好失效（每日重置/被顶），再确认一次：
-            # query() 在无缓存时会重新登录，那一下就是顶号。
-            if live_session(service, account, now=self._clock()) is None:
-                outcome.skipped = "会话已失效"
-                return outcome
+            # 只按“此刻已有的有效共享会话”取客户端；取不到就跳过，绝不登录。
             try:
-                client = await service.query(account)
+                client = await query_existing(
+                    service, account, now=self._clock()
+                )
+                if client is None:
+                    outcome.skipped = "没有可用会话"
+                    return outcome
                 index = await client.load_index()
                 outcome.support_count = await self._saver(
                     index.unit_list,

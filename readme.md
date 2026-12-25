@@ -39,6 +39,15 @@ cd /path/to/HoshinoBot
 
 `requirements.txt` 里同样固定在 `v0.2.0`；升级时把 tag 改成新版本再重新执行 `pip install`。
 
+> **共享登录会话需要新版 pcr-account**：出刀/竞技场监控的每日重置惰性恢复、
+> 采用其他插件发布的会话、`support_query` 的只读刷新（`account.query_existing`
+> → `service.query_existing`）都需要包含共享登录会话接口的 pcr-account
+> （集成分支或后续发布版本）。`requirements.txt` 本次仍固定 `v0.2.0`：
+> 在 0.2.0 上代码会安全回退到旧路径（`live_session` 读旧客户端缓存、监控
+> 通过 `account.query` 走 0.2.0 自己的缓存/重登与退出逻辑、后台刷新只复用旧
+> 有效缓存或旧接口），不会崩溃，但没有共享会话与跨插件顶号保护；完整功能
+> 需要升级 pcr-account。
+
 本地需要改 pcr-account 时再用 editable 覆盖（指向同一个 checkout，避免两份单例）：
 
 ```bash
