@@ -10,6 +10,8 @@ from nonebot import MessageSegment
 from pcr_account import Account, get_ready_service
 from pcr_client import check_client
 
+from ..account import query
+from ..basedata import Platform
 from ..database.dal import pcr_sqla
 from ..util.runtime import run_group
 from .get_img import general_img
@@ -61,9 +63,14 @@ async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
     await bot.send(ev, f"正在登录账号，请耐心等待，当前监控玩家为{account.name}")
 
     service = await get_ready_service()
+    # 保存账号与会话入口，供每日重置后的下一次会话惰性恢复。
+    # 台服不参与共享登录会话，保持原有的退出行为。
+    session_kwargs = {"account": account}
+    if account.platform != Platform.tw_id.value:
+        session_kwargs["client_provider"] = query
     try:
         arena = arena_manager.generate_arena(qq_id, ev.group_id if is_group else None)
-        client = await service.query(account)
+        client = await query(account)
         await arena.init(
             client,
             ev.group_id,
@@ -71,6 +78,7 @@ async def jjc_monitor(bot: HoshinoBot, ev: CQEvent, account: Account, qq_id: int
             account.platform,
             account.name or "",
             account.viewer_id or 0,
+            **session_kwargs,
         )
     except Exception as e:
         # print(traceback.format_exc())

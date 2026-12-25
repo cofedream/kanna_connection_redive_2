@@ -100,11 +100,25 @@ class InitRegistrationTests(unittest.IsolatedAsyncioTestCase):
         instance.refresh_latest_time = lambda top: None
         instance.all_member = all_member
 
-        await instance.init(NS(home_index=home_index), 22, 11)
+        account = NS(viewer_id=222, platform=0)
+
+        async def client_provider(acc):
+            return None
+
+        await instance.init(
+            NS(home_index=home_index),
+            22,
+            11,
+            account=account,
+            client_provider=client_provider,
+        )
 
         registry.register.assert_called_once_with(
             "clan", 100, bot_id=11, user_id=22, loop_num=1, account_name="玩家A"
         )
+        # 启动时拿到的账号/会话入口要留下来，供每日重置后的下一次会话恢复。
+        self.assertIs(instance.account, account)
+        self.assertIs(instance.client_provider, client_provider)
 
 
 class HandleExitTests(unittest.IsolatedAsyncioTestCase):
