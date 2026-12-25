@@ -34,15 +34,15 @@
 ```bash
 cd /path/to/HoshinoBot
 .venv/bin/pip install \
-  "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.3.1"
+  "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.3.2"
 ```
 
-`requirements.txt` 里同样固定在 `v0.3.1`；升级时把 tag 改成新版本再重新执行 `pip install`。
+`requirements.txt` 里同样固定在 `v0.3.2`；升级时把 tag 改成新版本再重新执行 `pip install`。
 
 > **共享登录会话需要 pcr-account 0.3.1 及以上**：出刀/竞技场监控的每日重置惰性恢复、
 > 采用其他插件发布的会话、`support_query` 的只读刷新（`account.query_existing`
 > → `service.query_existing`）都需要包含共享登录会话接口的 pcr-account。
-> `requirements.txt` 已固定 `v0.3.1`；在旧版 0.2.0 上代码会安全回退到旧路径
+> `requirements.txt` 已固定 `v0.3.2`；在旧版 0.2.0 上代码会安全回退到旧路径
 > （`live_session` 读旧客户端缓存、监控通过 `account.query` 走 0.2.0 自己的缓存/重登
 > 与退出逻辑、后台刷新只复用旧有效缓存或旧接口），不会崩溃，但没有共享会话与
 > 跨插件顶号保护；完整功能请升级到 v0.3.1。
@@ -284,7 +284,7 @@ venv 里按 tag 安装好的那一份。
    ```bash
    cd /path/to/HoshinoBot
    .venv/bin/pip install \
-     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.3.1" \
+     "pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.3.2" \
      "pcr-data @ git+https://github.com/cofedream/pcr-data.git@v0.1.0"
    ```
 
@@ -352,6 +352,7 @@ pcr-account 仓库的测试，不要在 kanna 里再测一遍绑定/解绑。
 | 版本  | 说明     |
 | ----- | -------- |
 | 1.0.0 | 好的开始 |
+| 未发布 | 升级 pcr-account 到 v0.3.2：`clan_battle/top` 行会币业务错误日志降为 WARNING，不再刷成 ERROR |
 | 未发布 | 修复击破 boss 后行会币变化导致 `clan_battle/top` 的 status 3 被误判为顶号、出刀监控退出的问题（依赖 pcr-account v0.3.1） |
 | 未发布 | 出刀/竞技场监控接入 pcr-account 共享登录会话（需要 pcr-account v0.3.1）：每日重置后惰性恢复、顶号退出不自动重挂、support_query 后台刷新只读不主动登录 |
 | 未发布 | 【box查询】【精准助战】【公会box查询】详情图改为与【我的助战】同款自绘卡片，不再依赖 `pcr_unit.png` 底图；同时解析并展示「通常 EX」与「团队战 EX」两排各 3 件（含强化星级），【我的助战】列内也分两行显示；旧库启动时自动补列，需重新【刷新box缓存】/【刷新助战缓存】一次才能看到通常 EX |
