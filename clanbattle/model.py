@@ -165,6 +165,8 @@ class ClanBattle(MonitorSession):
         try:
             return await self.client.clan_battle_top(self.clan_id, self.coin)
         except Exception:
+            # clan_battle/top 在行会币数变化（例如刚击破 boss）时会返回
+            # status 3 /「回到标题界面」，这是业务错误，不是顶号；刷新币后重试。
             self.coin = await self.get_coin()  # 更新coin
             return await self.client.clan_battle_top(self.clan_id, self.coin)
 

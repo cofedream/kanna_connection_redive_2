@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
 from pcr_account import SessionTakenOverError
-from pcr_client import NeedReLoginError, SessionExpiredError
+from pcr_client import ApiException, NeedReLoginError, SessionExpiredError
 
 from _helpers import (
     ROOT,
@@ -678,6 +678,42 @@ class ClanPollSessionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(events, ["ensure_client", "get_clanbattle_top"])
         self.assertEqual(len(added), 1)
+
+
+class ClanBattleTopCoinRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_top_coin_business_error_refreshes_coin_and_retries(self):
+        calls = []
+        top_class = load_methods(
+            ROOT / "clanbattle" / "model.py",
+            "ClanBattle",
+            {"get_clanbattle_top"},
+            {"ClanBattleTopResponse": object},
+        )
+
+        class Client:
+            async def clan_battle_top(self, clan_id, coin):
+                calls.append((clan_id, coin))
+                if len(calls) == 1:
+                    raise ApiException(
+                        "发生了错误。\\n回到标题界面。", {}, 1, status=3
+                    )
+                return "top"
+
+        monitor = top_class.__new__(top_class)
+        monitor.clan_id = 7
+        monitor.coin = 11
+        monitor.client = Client()
+
+        async def get_coin():
+            return 42
+
+        monitor.get_coin = get_coin
+
+        result = await monitor.get_clanbattle_top()
+
+        self.assertEqual(result, "top")
+        self.assertEqual(calls, [(7, 11), (7, 42)])
+        self.assertEqual(monitor.coin, 42)
 
 
 class ArenaPollSessionTests(unittest.IsolatedAsyncioTestCase):
