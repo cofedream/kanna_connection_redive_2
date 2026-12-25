@@ -88,6 +88,22 @@ class FakeEntry:
         self.expires_at = expires_at
 
 
+class FakeSharedState:
+    """模拟 pcr-account 的共享会话快照（只实现 live_session 用到的判断）。"""
+
+    def __init__(self, invalidated=False, expires_at=None):
+        self.invalidated = invalidated
+        self.expires_at = expires_at
+
+    def is_expired(self, now=None):
+        return self.expires_at is not None and (
+            time.time() if now is None else now
+        ) >= self.expires_at
+
+    def is_valid(self, now=None):
+        return not self.invalidated and not self.is_expired(now)
+
+
 class FakeAccount:
     def __init__(self, viewer_id, platform=0, user_id=100):
         self.viewer_id = viewer_id
@@ -138,6 +154,37 @@ class FakeService:
 
     async def query(self, account, is_force=False):
         self.queried.append(account.viewer_id)
+        client = self.clients.get(account.viewer_id)
+        if client is None:
+            client = FakeClient(account.viewer_id)
+            self.clients[account.viewer_id] = client
+        return client
+
+
+class LoginAttempted(Exception):
+    """后台任务触发了一次登录（force 或没有有效共享会话时调用 query）。"""
+
+
+class FakeSharedService:
+    """新接口：通过 ``shared_session`` 暴露共享会话，不提供旧客户端缓存结构。"""
+
+    def __init__(self, accounts, snapshot, *, allow_query=True):
+        self._accounts = accounts
+        self.snapshot = snapshot
+        self.allow_query = allow_query
+        self.queried = []
+        self.clients = {}
+
+    def shared_session(self, account):
+        return self.snapshot
+
+    async def list_accounts(self, user_id):
+        return self._accounts.get(user_id, [])
+
+    async def query(self, account, is_force=False):
+        self.queried.append((account.viewer_id, is_force))
+        if is_force or not self.allow_query:
+            raise LoginAttempted()
         client = self.clients.get(account.viewer_id)
         if client is None:
             client = FakeClient(account.viewer_id)
@@ -202,6 +249,50 @@ class LiveSessionTests(unittest.TestCase):
     def test_service_without_session_attribute(self):
         account = FakeAccount(111)
         self.assertIsNone(_account.live_session(object(), account))
+
+
+class SharedLiveSessionTests(unittest.TestCase):
+    """``live_session`` 优先读取共享登录会话，并区分有效/过期/失效。"""
+
+    def make_service(self, snapshot, cache=None):
+        service = types.SimpleNamespace(
+            shared_session=lambda account: snapshot,
+            session=types.SimpleNamespace(cache=cache or {}),
+        )
+        return service
+
+    def test_valid_shared_session_is_returned(self):
+        snapshot = FakeSharedState(expires_at=2000)
+        service = self.make_service(snapshot)
+        self.assertIs(
+            _account.live_session(service, FakeAccount(111), now=1500), snapshot
+        )
+
+    def test_expired_shared_session_is_none_even_if_legacy_cache_is_alive(self):
+        snapshot = FakeSharedState(expires_at=1000)
+        service = self.make_service(snapshot, cache={(111, 0): FakeEntry()})
+        self.assertIsNone(_account.live_session(service, FakeAccount(111), now=1001))
+        # 到期前仍然是有效会话，边界不能提前一秒失效。
+        self.assertIs(
+            _account.live_session(service, FakeAccount(111), now=999), snapshot
+        )
+
+    def test_invalidated_shared_session_is_none_even_if_legacy_cache_is_alive(self):
+        snapshot = FakeSharedState(invalidated=True)
+        service = self.make_service(snapshot, cache={(111, 0): FakeEntry()})
+        self.assertIsNone(_account.live_session(service, FakeAccount(111)))
+
+    def test_missing_shared_session_is_none_for_shared_platform(self):
+        """B服/渠道服没有共享会话就是没有可用会话，不能退回旧的客户端缓存。"""
+        service = self.make_service(None, cache={(111, 0): FakeEntry()})
+        self.assertIsNone(_account.live_session(service, FakeAccount(111)))
+
+    def test_tw_account_keeps_legacy_client_cache_behaviour(self):
+        entry = FakeEntry()
+        service = self.make_service(None, cache={(111, 2): entry})
+        self.assertIs(
+            _account.live_session(service, FakeAccount(111, platform=2)), entry
+        )
 
 
 class AutoRefreshSafetyTests(unittest.IsolatedAsyncioTestCase):
@@ -346,6 +437,59 @@ class AutoRefreshSafetyTests(unittest.IsolatedAsyncioTestCase):
         outcomes = await refresher.run_once(service)
         self.assertFalse(outcomes[0].refreshed)
         self.assertEqual(service.queried, [])
+
+
+class AutoRefreshSharedSessionTests(unittest.IsolatedAsyncioTestCase):
+    """后台刷新只读共享会话：没有有效会话就跳过，有效时只走非强制查询。"""
+
+    def make(self, snapshot, *, allow_query=True):
+        account = FakeAccount(111)
+        service = FakeSharedService(
+            {100: [account]}, snapshot, allow_query=allow_query
+        )
+        saver = FakeSaver()
+        refresher = _auto.BoxAutoRefresher(
+            FakeDal([100]), interval=1800, saver=saver
+        )
+        return service, saver, refresher
+
+    async def test_valid_shared_session_is_refreshed_without_forced_login(self):
+        service, saver, refresher = self.make(
+            FakeSharedState(expires_at=time.time() + 3600)
+        )
+        outcomes = await refresher.run_once(service)
+
+        self.assertTrue(outcomes[0].refreshed)
+        self.assertEqual(len(saver.calls), 1)
+        self.assertEqual(service.queried, [(111, False)])
+
+    async def test_invalidated_shared_session_skips_before_query(self):
+        service, saver, refresher = self.make(
+            FakeSharedState(invalidated=True), allow_query=False
+        )
+        outcomes = await refresher.run_once(service)
+
+        self.assertFalse(outcomes[0].refreshed)
+        self.assertEqual(service.queried, [])
+        self.assertEqual(saver.calls, [])
+
+    async def test_expired_shared_session_skips_before_query(self):
+        service, saver, refresher = self.make(
+            FakeSharedState(expires_at=1), allow_query=False
+        )
+        outcomes = await refresher.run_once(service)
+
+        self.assertFalse(outcomes[0].refreshed)
+        self.assertEqual(service.queried, [])
+        self.assertEqual(saver.calls, [])
+
+    async def test_missing_shared_session_skips_before_query(self):
+        service, saver, refresher = self.make(None, allow_query=False)
+        outcomes = await refresher.run_once(service)
+
+        self.assertFalse(outcomes[0].refreshed)
+        self.assertEqual(service.queried, [])
+        self.assertEqual(saver.calls, [])
 
 
 class SummaryTests(unittest.TestCase):
